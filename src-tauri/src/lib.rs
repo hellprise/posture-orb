@@ -1,3 +1,6 @@
+mod power;
+mod spike;
+
 use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -9,6 +12,13 @@ pub fn run() {
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![spike::spike_log])
+        .setup(|app| {
+            power::prevent_app_nap();
+            spike::build_tray(app.handle())?;
+            spike::start_tick_thread(app.handle().clone());
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
