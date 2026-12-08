@@ -28,7 +28,11 @@ export function stepAlerts(
     else if (level === 'severe' && a.lastLevel === 'severe' && since >= SEVERE_REPEAT_MS) fire = 'severe';
   }
   return {
-    state: { lastFireAt: fire ? now : a.lastFireAt, lastLevel: level },
+    state: {
+      lastFireAt: fire ? now : a.lastFireAt,
+      // A worse level suppressed by the repeat gap must stay "pending": keep the old level.
+      lastLevel: !fire && RANK[level] > RANK[a.lastLevel] ? a.lastLevel : level,
+    },
     fire,
   };
 }

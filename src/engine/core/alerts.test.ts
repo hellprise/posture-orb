@@ -41,4 +41,12 @@ describe('stepAlerts', () => {
     expect(r.fire).toBeNull();
     expect(r.state.lastLevel).toBe('good');
   });
+
+  it('suppressed escalation fires as soon as the gap allows', () => {
+    const a = stepAlerts(INITIAL_ALERTS, 'mild', 'monitoring', t);
+    expect(a.fire).toBe('mild');
+    const b = stepAlerts(a.state, 'severe', 'monitoring', t + 60_000);
+    expect(b.fire).toBeNull();
+    expect(stepAlerts(b.state, 'severe', 'monitoring', t + 180_000).fire).toBe('severe');
+  });
 });
