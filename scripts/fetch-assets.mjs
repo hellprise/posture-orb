@@ -1,7 +1,8 @@
 // Copies MediaPipe WASM files and downloads the face landmarker model into public/mediapipe/.
 // Idempotent: valid files already present are skipped. Writes are atomic (tmp file + rename)
 // so an interrupted run never leaves a corrupt file behind.
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,9 +11,14 @@ const wasmSrc = join(root, 'node_modules/@mediapipe/tasks-vision/wasm');
 const outDir = join(root, 'public/mediapipe');
 const wasmDest = join(outDir, 'wasm');
 const modelDest = join(outDir, 'face_landmarker.task');
+// POSTUREORB_MODEL_URL may point at a mirror; the pinned hash below is checked either way.
 const MODEL_URL = process.env.POSTUREORB_MODEL_URL ??
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+// SHA-256 of face_landmarker.task (float16, version 1), 3758596 bytes. Verified 2026-12-08 against the URL above.
+const MODEL_SHA256 = '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff';
 const TIMEOUT_MS = 60_000;
+
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 function fail(msg) {
   console.error(`fetch-assets: ${msg}`);
@@ -39,7 +45,8 @@ for (const name of readdirSync(wasmSrc)) {
   }
 }
 
-if (sizeOf(modelDest) <= 0) {
+const modelOk = sizeOf(modelDest) > 0 && sha256(readFileSync(modelDest)) === MODEL_SHA256;
+if (!modelOk) {
   console.log('downloading face_landmarker.task ...');
   const tmp = `${modelDest}.tmp`;
   try {
@@ -51,6 +58,8 @@ if (sizeOf(modelDest) <= 0) {
     if (declared > 0 && buf.length !== declared) {
       throw new Error(`truncated download (${buf.length} of ${declared} bytes)`);
     }
+    const got = sha256(buf);
+    if (got !== MODEL_SHA256) throw new Error(`SHA-256 mismatch: got ${got}, expected ${MODEL_SHA256}`);
     writeFileSync(tmp, buf);
     renameSync(tmp, modelDest);
     console.log('downloaded face_landmarker.task');
