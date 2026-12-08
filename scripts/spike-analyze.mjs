@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Analyzes spike.log. The log is append-only, so it is split into runs at each `proc-start` line (or `start` in older logs).
 // Log line: "<unix_ms> <kind> key=value key=value ..."
-// Kinds: proc-start (Rust, run boundary), start, js-tick, rust-tick, rust-emit (Rust thread, ground truth), quit, pose, chime.
+// Kinds: mode=<visible|hidden-system|hidden-invisible> (bare key=value line), proc-start (Rust, run boundary), start, js-tick, rust-tick, rust-emit (Rust thread, ground truth), quit, pose, chime.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -98,6 +98,79 @@ export function analyze(ticks, runEnd = ticks.at(-1)?.t ?? 0) {
   };
 }
 
+const SOURCES = ["vt", "hv", "hf", "hw"];
+const FRESH_RATE = 0.9;
+const HW_MAX_AGE_MS = 3000;
+
+/**
+ * Frame-freshness table. Segments are delimited by `mode=` lines (ticks before the first one are `visible`);
+ * segments of the same mode are merged. Fresh = value differs from the previous tick of the same kind within
+ * the same segment (a segment's first tick is not counted); for hw, hwAge > 3000 also counts as stale.
+ * @returns {{ mode: string, kind: string, ticks: number, hiddenShare: number, cells: Record<string, string> }[]}
+ */
+export function freshnessTable(run) {
+  const order = [];
+  const acc = new Map();
+  let mode = "visible";
+  const prev = new Map(); // kind -> previous tick in the current segment
+  const cell = (m, kind) => {
+    const key = `${m}|${kind}`;
+    if (!acc.has(key)) {
+      order.push(key);
+      const src = {};
+      for (const name of SOURCES) src[name] = { fresh: 0, compared: 0, seen: false };
+      acc.set(key, { mode: m, kind, ticks: 0, hidden: 0, src });
+    }
+    return acc.get(key);
+  };
+  const have = (v) => v !== undefined && v !== "na";
+  for (const e of run) {
+    if (e.kind.startsWith("mode=")) {
+      mode = e.kind.slice("mode=".length);
+      prev.clear();
+      cell(mode, "js-tick");
+      cell(mode, "rust-tick");
+      continue;
+    }
+    if (!KINDS.includes(e.kind)) continue;
+    const c = cell(mode, e.kind);
+    c.ticks++;
+    if (e.fields.vis === "hidden") c.hidden++;
+    const p = prev.get(e.kind);
+    for (const name of SOURCES) {
+      const v = e.fields[name];
+      if (have(v)) c.src[name].seen = true;
+      if (!p || !have(v) || !have(p.fields[name])) continue;
+      let fresh = v !== p.fields[name];
+      if (name === "hw" && Number(e.fields.hwAge) > HW_MAX_AGE_MS) fresh = false;
+      c.src[name].compared++;
+      if (fresh) c.src[name].fresh++;
+    }
+    prev.set(e.kind, e);
+  }
+  return order.map((key) => {
+    const c = acc.get(key);
+    const cells = {};
+    for (const name of SOURCES) {
+      const s = c.src[name];
+      cells[name] = !s.seen || s.compared === 0
+        ? "n/a"
+        : `${s.fresh / s.compared >= FRESH_RATE ? "FRESH" : "STALE"} (${(s.fresh / s.compared).toFixed(2)})`;
+    }
+    return { mode: c.mode, kind: c.kind, ticks: c.ticks, hiddenShare: c.ticks ? c.hidden / c.ticks : 0, cells };
+  }).filter((r) => r.ticks > 0);
+}
+
+function printFreshness(run) {
+  const rows = freshnessTable(run);
+  if (!rows.length) return;
+  console.log("\nframe freshness (per mode segment and tick kind):");
+  const head = ["mode", "kind", "ticks", "hidden", ...SOURCES];
+  const lines = [head, ...rows.map((r) => [r.mode, r.kind, String(r.ticks), r.hiddenShare.toFixed(2), ...SOURCES.map((n) => r.cells[n])])];
+  const widths = head.map((_, i) => Math.max(...lines.map((l) => l[i].length)));
+  for (const l of lines) console.log("  " + l.map((x, i) => x.padEnd(widths[i])).join("  "));
+}
+
 function main() {
   const file = process.argv[2];
   if (!file) {
@@ -127,6 +200,7 @@ function main() {
       console.log(`  face rate: ${r.faceRate.toFixed(2)} (hidden: ${r.hiddenFaceRate.toFixed(2)})`);
       console.log(`  ${r.pass ? "PASS" : "FAIL"}`);
     }
+    printFreshness(run);
   });
   process.exit(allPass ? 0 : 1);
 }

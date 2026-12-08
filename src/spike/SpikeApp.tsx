@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { FaceLandmarker } from "@mediapipe/tasks-vision";
 import { closeCamera, openCamera, type CameraHandle } from "../engine/runtime/camera";
+import { hash32x24 } from "./hash";
 import { createLandmarker, detectFrame, type FrameDetection } from "../engine/runtime/landmarker";
 
 const TICK_MS = 1500;
@@ -39,7 +40,7 @@ type Pose = "straight" | "down" | "left";
 const POSES: { name: Pose; label: string }[] = [
   { name: "straight", label: "Look straight" },
   { name: "down", label: "Look down" },
-  { name: "left", label: "Tilt head to your left" },
+  { name: "left", label: "Tilt: left ear toward left shoulder (keep facing the screen)" },
 ];
 
 export function SpikeApp() {
@@ -57,6 +58,10 @@ export function SpikeApp() {
     let unlisten: Array<() => void> = [];
     const ac = new AudioContext();
 
+    let worker: Worker | null = null;
+    let hw: { hash: string; at: number; n: number } | null = null;
+    let hwState: "pending" | "na" | "err" = "pending";
+
     const lock = localStorage.getItem(LOCK_KEY) === "1";
     if (lock && navigator.locks) {
       void navigator.locks.request("postureorb-keepalive", () => new Promise<never>(() => {}));
@@ -67,6 +72,26 @@ export function SpikeApp() {
       if (cancelled) return closeCamera(cam);
       cam.video.style.width = "100%";
       videoHost.current?.replaceChildren(cam.video);
+      try {
+        worker = new Worker(new URL("./frameWorker.ts", import.meta.url), { type: "module" });
+        worker.onmessage = (e: MessageEvent) => {
+          const d = e.data ?? {};
+          if (d.unsupported) hwState = "na";
+          else if (d.error) {
+            hwState = "err";
+            log(`error msg=${String(d.error).replace(/\s+/g, "_")}`);
+          } else if (d.hash) hw = { hash: d.hash, at: d.at, n: d.n };
+        };
+        worker.onerror = (e) => {
+          hwState = "err";
+          log(`error msg=worker-error:${(e.message || "unknown").replace(/\s+/g, "_")}`);
+        };
+        const clone = cam.stream.getVideoTracks()[0].clone();
+        worker.postMessage({ track: clone }, [clone as unknown as Transferable]);
+      } catch (err) {
+        hwState = "err";
+        log(`error msg=${String((err as Error)?.name ?? err).replace(/\s+/g, "_")}`);
+      }
       const created = await createLandmarker("GPU");
       landmarker = created.landmarker;
       if (cancelled) return landmarker.close();
@@ -96,12 +121,36 @@ export function SpikeApp() {
         const fresh =
           `vt=${v.currentTime.toFixed(2)} rs=${v.readyState} ` +
           `tm=${track?.readyState ?? "none"} mu=${track?.muted ? 1 : 0}`;
+        let hv: string;
+        try {
+          hv = hash32x24(v);
+        } catch {
+          hv = "err";
+        }
+        let hf: string;
+        if (typeof VideoFrame === "undefined") hf = "na";
+        else {
+          try {
+            const frame = new VideoFrame(v);
+            try {
+              hf = hash32x24(frame);
+            } finally {
+              frame.close();
+            }
+          } catch {
+            hf = "err";
+          }
+        }
+        const hwv = hw ? hw.hash : hwState === "pending" ? "na" : hwState;
+        const hwAge = hw ? String(Date.now() - hw.at) : "na";
+        const hwN = hw ? String(hw.n) : "na";
+        const frames = ` paused=${v.paused ? 1 : 0} hv=${hv} hf=${hf} hw=${hwv} hwAge=${hwAge} hwN=${hwN}`;
         const head = `${kind} seq=${seq} vis=${document.visibilityState}`;
         try {
           const r = run();
-          log(`${head} face=${r.face} ms=${r.ms.toFixed(1)} ${fresh}`);
+          log(`${head} face=${r.face} ms=${r.ms.toFixed(1)} ${fresh}${frames}`);
         } catch (err) {
-          log(`${head} face=err msg=${String(err).replace(/\s+/g, "_")} ${fresh}`);
+          log(`${head} face=err msg=${String(err).replace(/\s+/g, "_")} ${fresh}${frames}`);
         }
       };
 
@@ -133,6 +182,7 @@ export function SpikeApp() {
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      worker?.terminate();
       unlisten.forEach((u) => u());
       if (cam) closeCamera(cam);
       landmarker?.close();

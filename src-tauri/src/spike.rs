@@ -3,12 +3,13 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 const TICK_MS: u64 = 1500;
 const CHIME_SEQ: u64 = 80;
@@ -37,7 +38,7 @@ pub fn spike_log(app: AppHandle, line: String) -> Result<(), String> {
     append_line(&app, &line)
 }
 
-fn append_line(app: &AppHandle, line: &str) -> Result<(), String> {
+pub fn append_line(app: &AppHandle, line: &str) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -75,26 +76,87 @@ pub fn start_tick_thread(app: AppHandle) {
     });
 }
 
-/// Tray with Show / Hide / Quit acting on the `popover` window.
+#[derive(Clone, Copy, PartialEq)]
+enum HideKind {
+    None,
+    System,
+    /// Non-macOS invisible hide: remembers the position to restore.
+    Invisible(Option<(i32, i32)>),
+}
+
+static HIDE: Mutex<HideKind> = Mutex::new(HideKind::None);
+
+/// Logs the initial `mode=visible` line (right after `proc-start`).
+pub fn log_initial_mode(app: &AppHandle) {
+    let _ = append_line(app, "mode=visible");
+}
+
+fn undo_hide(w: &WebviewWindow) {
+    let prev = std::mem::replace(&mut *HIDE.lock().unwrap(), HideKind::None);
+    match prev {
+        HideKind::Invisible(_pos) => {
+            #[cfg(target_os = "macos")]
+            crate::webkit::set_window_invisible(w, false);
+            #[cfg(not(target_os = "macos"))]
+            {
+                if let Some((x, y)) = _pos {
+                    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+                let _ = w.set_ignore_cursor_events(false);
+            }
+        }
+        HideKind::System | HideKind::None => {}
+    }
+}
+
+fn hide_invisible(w: &WebviewWindow) {
+    undo_hide(w);
+    #[cfg(target_os = "macos")]
+    {
+        crate::webkit::set_window_invisible(w, true);
+        *HIDE.lock().unwrap() = HideKind::Invisible(None);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let pos = w.outer_position().ok().map(|p| (p.x, p.y));
+        let _ = w.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+        let _ = w.set_ignore_cursor_events(true);
+        *HIDE.lock().unwrap() = HideKind::Invisible(pos);
+    }
+}
+
+/// Tray with Show / Hide (system) / Hide (invisible) / Quit acting on the `popover` window.
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
-    let hide = MenuItem::with_id(app, "hide", "Hide", true, None::<&str>)?;
+    let hide_sys = MenuItem::with_id(app, "hide-system", "Hide (system)", true, None::<&str>)?;
+    let hide_inv = MenuItem::with_id(app, "hide-invisible", "Hide (invisible)", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &hide_sys, &hide_inv, &quit])?;
 
     let mut builder = TrayIconBuilder::new().menu(&menu).on_menu_event(|app, event| {
         let window = app.get_webview_window("popover");
         match event.id.as_ref() {
             "show" => {
                 if let Some(w) = window {
+                    undo_hide(&w);
                     let _ = w.show();
                     let _ = w.set_focus();
                 }
+                let _ = append_line(app, "mode=visible");
             }
-            "hide" => {
+            "hide-system" => {
                 if let Some(w) = window {
+                    undo_hide(&w);
                     let _ = w.hide();
+                    *HIDE.lock().unwrap() = HideKind::System;
                 }
+                let _ = append_line(app, "mode=hidden-system");
+            }
+            "hide-invisible" => {
+                if let Some(w) = window {
+                    hide_invisible(&w);
+                }
+                let _ = append_line(app, "mode=hidden-invisible");
             }
             "quit" => {
                 let _ = append_line(app, "quit");
