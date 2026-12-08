@@ -34,10 +34,14 @@ fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// Appends `<unix_ms> <line>` to `app_log_dir()/spike.log`.
 #[tauri::command]
 pub fn spike_log(app: AppHandle, line: String) -> Result<(), String> {
+    append_line(&app, &line)
+}
+
+fn append_line(app: &AppHandle, line: &str) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(log_path(&app)?)
+        .open(log_path(app)?)
         .map_err(|e| e.to_string())?;
     writeln!(file, "{} {}", unix_ms(), line).map_err(|e| e.to_string())
 }
@@ -49,6 +53,8 @@ pub fn start_tick_thread(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_millis(TICK_MS));
             seq += 1;
+            // Ground truth that the process was alive, independent of the webview.
+            let _ = append_line(&app, &format!("rust-emit seq={seq}"));
             let _ = app.emit("spike://rust-tick", Tick { seq });
             if seq == CHIME_SEQ {
                 let _ = app.emit("spike://chime", Tick { seq });
@@ -78,7 +84,10 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = w.hide();
                 }
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                let _ = append_line(app, "quit");
+                app.exit(0);
+            }
             _ => {}
         }
     });

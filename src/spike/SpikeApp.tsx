@@ -90,15 +90,28 @@ export function SpikeApp() {
       setStatus(`running (${created.delegate})`);
 
       const tick = (kind: "js-tick" | "rust-tick", seq: number) => {
-        const r = run();
-        log(`${kind} seq=${seq} vis=${document.visibilityState} face=${r.face} ms=${r.ms.toFixed(1)}`);
+        const v = cam!.video;
+        const track = cam!.stream.getVideoTracks()[0];
+        const fresh =
+          `vt=${v.currentTime.toFixed(2)} rs=${v.readyState} ` +
+          `tm=${track?.readyState ?? "none"} mu=${track?.muted ? 1 : 0}`;
+        const head = `${kind} seq=${seq} vis=${document.visibilityState}`;
+        try {
+          const r = run();
+          log(`${head} face=${r.face} ms=${r.ms.toFixed(1)} ${fresh}`);
+        } catch (err) {
+          log(`${head} face=err msg=${String(err).replace(/\s+/g, "_")} ${fresh}`);
+        }
       };
 
       let jsSeq = 0;
       const loop = () => {
         timer = setTimeout(() => {
-          tick("js-tick", ++jsSeq);
-          loop();
+          try {
+            tick("js-tick", ++jsSeq);
+          } finally {
+            loop();
+          }
         }, TICK_MS);
       };
       loop();
