@@ -18,7 +18,8 @@
         "height": 600,
         "resizable": false,
         "visible": true,
-        "backgroundThrottling": "disabled"
+        "backgroundThrottling": "disabled",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-background-media-suspend"
       }
     ],
     "security": {
@@ -37,7 +38,8 @@
     ],
     "macOS": {
       "signingIdentity": "-",
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "entitlements": "./Entitlements.plist"
     }
   }
 }
