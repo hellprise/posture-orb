@@ -7,3 +7,13 @@ src-tauri/gen/
 .env*
 .claude/settings.local.json
 .worktrees/
+
+# Tauri / build
+src-tauri/target/
+src-tauri/gen/
+public/mediapipe/
+dist-ssr
+*.local
+.idea
+.vscode/*
+!.vscode/extensions.json
