@@ -123,6 +123,8 @@ fn hide_invisible(w: &WebviewWindow) {
         let _ = w.set_ignore_cursor_events(true);
         *HIDE.lock().unwrap() = HideKind::Invisible(pos);
     }
+    // Ordered in (also when it was system-hidden), but transparent/off-screen; no focus steal.
+    let _ = w.show();
 }
 
 /// Tray with Show / Hide (system) / Hide (invisible) / Quit acting on the `popover` window.

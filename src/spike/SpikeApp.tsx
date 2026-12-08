@@ -141,7 +141,7 @@ export function SpikeApp() {
             hf = "err";
           }
         }
-        const hwv = hw ? hw.hash : hwState === "pending" ? "na" : hwState;
+        const hwv = hwState === "err" ? "err" : hw ? hw.hash : hwState === "pending" ? "na" : hwState;
         const hwAge = hw ? String(Date.now() - hw.at) : "na";
         const hwN = hw ? String(hw.n) : "na";
         const frames = ` paused=${v.paused ? 1 : 0} hv=${hv} hf=${hf} hw=${hwv} hwAge=${hwAge} hwN=${hwN}`;

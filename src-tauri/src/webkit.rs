@@ -14,6 +14,8 @@ pub fn keep_page_visible(win: &tauri::WebviewWindow, log: impl Fn(String) + Send
         unsafe { msg_send![obj, respondsToSelector: sel] }
     }
 
+    let log = std::sync::Arc::new(std::sync::Mutex::new(log));
+    let err_log = log.clone();
     let res = win.with_webview(move |w| unsafe {
         let wk: *mut AnyObject = w.inner().cast();
         let cfg: *mut AnyObject = msg_send![wk, configuration];
@@ -25,7 +27,7 @@ pub fn keep_page_visible(win: &tauri::WebviewWindow, log: impl Fn(String) + Send
                 if ok {
                     let _: () = msg_send![$obj, $setter: false];
                 }
-                log(format!("spi name={} ok={}", $name, ok as u8));
+                (log.lock().unwrap())(format!("spi name={} ok={}", $name, ok as u8));
             }};
         }
         macro_rules! get {
@@ -60,11 +62,14 @@ pub fn keep_page_visible(win: &tauri::WebviewWindow, log: impl Fn(String) + Send
         let suppression = get!(prefs, _pageVisibilityBasedProcessSuppressionEnabled);
         let throttle = get!(prefs, _hiddenPageDOMTimerThrottlingEnabled);
         let blocked = get!(prefs, _invisibleMediaAutoplayNotPermitted);
-        log(format!(
+        (log.lock().unwrap())(format!(
             "spi readback occlusion={occlusion} suppression={suppression} timerThrottle={throttle} invisibleAutoplayBlocked={blocked}"
         ));
     });
-    let _ = res;
+    if let Err(e) = res {
+        let msg: String = format!("{e}").split_whitespace().collect::<Vec<_>>().join("_");
+        (err_log.lock().unwrap())(format!("spi error msg={msg}"));
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

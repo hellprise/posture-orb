@@ -118,7 +118,7 @@ export function freshnessTable(run) {
     if (!acc.has(key)) {
       order.push(key);
       const src = {};
-      for (const name of SOURCES) src[name] = { fresh: 0, compared: 0, seen: false };
+      for (const name of SOURCES) src[name] = { fresh: 0, compared: 0, seen: false, vals: 0, errs: 0 };
       acc.set(key, { mode: m, kind, ticks: 0, hidden: 0, src });
     }
     return acc.get(key);
@@ -139,7 +139,11 @@ export function freshnessTable(run) {
     const p = prev.get(e.kind);
     for (const name of SOURCES) {
       const v = e.fields[name];
-      if (have(v)) c.src[name].seen = true;
+      if (have(v)) {
+        c.src[name].seen = true;
+        c.src[name].vals++;
+        if (v === "err") c.src[name].errs++;
+      }
       if (!p || !have(v) || !have(p.fields[name])) continue;
       let fresh = v !== p.fields[name];
       if (name === "hw" && Number(e.fields.hwAge) > HW_MAX_AGE_MS) fresh = false;
@@ -153,8 +157,12 @@ export function freshnessTable(run) {
     const cells = {};
     for (const name of SOURCES) {
       const s = c.src[name];
-      cells[name] = !s.seen || s.compared === 0
+      cells[name] = !s.seen
         ? "n/a"
+        : s.errs === s.vals
+        ? "err"
+        : s.compared === 0
+        ? "-"
         : `${s.fresh / s.compared >= FRESH_RATE ? "FRESH" : "STALE"} (${(s.fresh / s.compared).toFixed(2)})`;
     }
     return { mode: c.mode, kind: c.kind, ticks: c.ticks, hiddenShare: c.ticks ? c.hidden / c.ticks : 0, cells };

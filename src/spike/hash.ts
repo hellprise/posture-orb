@@ -10,6 +10,7 @@ export function hash32x24(source: CanvasImageSource): string {
     ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("no2d");
   }
+  ctx.clearRect(0, 0, W, H);
   ctx.drawImage(source, 0, 0, W, H);
   const px = ctx.getImageData(0, 0, W, H).data;
   let h = 0x811c9dc5;
