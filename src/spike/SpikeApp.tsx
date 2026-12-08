@@ -45,6 +45,7 @@ const POSES: { name: Pose; label: string }[] = [
 export function SpikeApp() {
   const [holdLock, setHoldLock] = useState(() => localStorage.getItem(LOCK_KEY) === "1");
   const [status, setStatus] = useState("starting...");
+  const [poseNote, setPoseNote] = useState("");
   const videoHost = useRef<HTMLDivElement>(null);
   const sample = useRef<(() => { face: 0 | 1; ms: number; det: FrameDetection | null }) | null>(null);
 
@@ -146,6 +147,12 @@ export function SpikeApp() {
       `pose name=${name} matrix=${matrixStr(r?.det ?? null)} nose=${xy(lm?.[NOSE])} ` +
         `irisL=${xy(lm?.[IRIS_L])} irisR=${xy(lm?.[IRIS_R])}`,
     );
+    const label = POSES.find((p) => p.name === name)?.label ?? name;
+    setPoseNote(
+      r?.det
+        ? `Recorded "${label}" (face found) at ${new Date().toLocaleTimeString()}`
+        : `"${label}" NOT recorded: no face in view. Hold the pose and press again.`,
+    );
   };
 
   return (
@@ -168,6 +175,7 @@ export function SpikeApp() {
           {p.label}
         </button>
       ))}
+      {poseNote && <div>{poseNote}</div>}
     </div>
   );
 }
