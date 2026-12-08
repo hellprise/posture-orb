@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Analyzes spike.log. The log is append-only, so it is split into runs at each `start` line.
+// Analyzes spike.log. The log is append-only, so it is split into runs at each `proc-start` line (or `start` in older logs).
 // Log line: "<unix_ms> <kind> key=value key=value ..."
-// Kinds: start, js-tick, rust-tick, rust-emit (Rust thread, ground truth), quit, pose, chime.
+// Kinds: proc-start (Rust, run boundary), start, js-tick, rust-tick, rust-emit (Rust thread, ground truth), quit, pose, chime.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -29,14 +29,23 @@ export function parseLog(text) {
   return events;
 }
 
-/** Splits events into runs, each beginning at a `start` line. Events before the first start are dropped. */
+/**
+ * Splits events into runs. A run begins at `proc-start` (written by Rust at process launch, before any
+ * rust-emit); logs without it fall back to splitting at the JS `start` line. Earlier events are dropped.
+ */
 export function splitRuns(events) {
+  const marker = events.some((e) => e.kind === "proc-start") ? "proc-start" : "start";
   const runs = [];
   for (const e of events) {
-    if (e.kind === "start") runs.push([e]);
+    if (e.kind === marker) runs.push([e]);
     else if (runs.length) runs[runs.length - 1].push(e);
   }
   return runs;
+}
+
+/** Ground-truth end of a run: the first `quit`, else the last line. */
+export function runEndOf(run) {
+  return (run.find((e) => e.kind === "quit") ?? run.at(-1)).t;
 }
 
 /** A hidden tick is stale when the camera frame did not advance or the track is not live. */
@@ -102,8 +111,8 @@ function main() {
   }
   let allPass = true;
   runs.forEach((run, i) => {
-    const s = run[0];
-    const runEnd = run.at(-1).t;
+    const s = run.find((e) => e.kind === "start") ?? run[0];
+    const runEnd = runEndOf(run);
     console.log(
       `\n=== run ${i + 1}: ${new Date(s.t).toISOString()} delegate=${s.fields.delegate} audio=${s.fields.audio} lock=${s.fields.lock} duration=${((runEnd - s.t) / 1000).toFixed(0)}s quit=${run.some((e) => e.kind === "quit")}`,
     );

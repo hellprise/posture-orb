@@ -46,6 +46,18 @@ fn append_line(app: &AppHandle, line: &str) -> Result<(), String> {
     writeln!(file, "{} {}", unix_ms(), line).map_err(|e| e.to_string())
 }
 
+/// Marks the beginning of a process run; the analyzer splits runs here.
+pub fn log_proc_start(app: &AppHandle) {
+    let _ = append_line(
+        app,
+        &format!(
+            "proc-start version={} os={}",
+            app.package_info().version,
+            std::env::consts::OS
+        ),
+    );
+}
+
 /// Emits `spike://rust-tick` every 1500 ms and `spike://chime` once at seq 80.
 pub fn start_tick_thread(app: AppHandle) {
     std::thread::spawn(move || {

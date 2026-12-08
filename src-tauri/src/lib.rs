@@ -15,6 +15,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![spike::spike_log])
         .setup(|app| {
             power::prevent_app_nap();
+            spike::log_proc_start(app.handle());
             spike::build_tray(app.handle())?;
             spike::start_tick_thread(app.handle().clone());
             Ok(())
