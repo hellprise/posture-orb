@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deriveMode, reduceSession } from '../engine/core/session';
 import { dateKey } from '../engine/core/stats';
-import { buildSnapshot, initialState, reduceTick, type AuthorityState, type TickInput } from './reducer';
+import { applyEvent, buildSnapshot, initialState, reduceTick, type AuthorityState, type TickInput } from './reducer';
 import type { Persisted } from './persistence';
 import type { Baseline, HeadMetrics } from '../engine/core/types';
 import { DEFAULT_SETTINGS, type Settings } from '../contracts';
@@ -113,12 +113,14 @@ describe('reduceTick', () => {
     expect(r.state.stats).toBe(state.stats);
   });
 
-  it('never alerts while the face is missing, then repeats once when it returns', () => {
+  it('never alerts while the face is missing, nor on the first tick back', () => {
     const start = initialState(persisted({}, { autoPause: false }), NOON);
     const before: AuthorityState = {
       ...start,
       tracker: { level: 'severe', since: NOON, pending: null, streak: 0 },
       alerts: { lastFireAt: NOON - 3_600_000, lastLevel: 'severe' },
+      lastTickAt: NOON,
+      lastFaceAt: NOON,
     };
     const away = Array.from({ length: 400 }, (_, i) => tick(NOON + i * 1500, { metrics: null })); // 10 min
     const gone = run(before, away);
@@ -128,7 +130,37 @@ describe('reduceTick', () => {
 
     const back = Array.from({ length: 4 }, (_, i) =>
       tick(NOON + 600_000 + i * 1500, { metrics: { ...UPRIGHT, pitchDeg: 25 } }));
-    expect(run(gone.state, back).fires).toEqual(['severe', null, null, null]);
+    expect(run(gone.state, back).fires).toEqual([null, null, 'severe', null]);
+  });
+
+  it.each([
+    { name: 'without a face', autoPause: false, fresh: true },
+    { name: 'of stale frames', autoPause: true, fresh: false },
+  ])('forgets a severe level after 10 min $name', ({ autoPause, fresh }) => {
+    const slumped = { ...UPRIGHT, pitchDeg: 25 };
+    const first = run(initialState(persisted({}, { autoPause }), NOON),
+      Array.from({ length: 3 }, (_, i) => tick(NOON + i * 1500, { metrics: slumped })));
+    expect(first.state.tracker.level).toBe('severe');
+
+    const gone = run(first.state,
+      Array.from({ length: 400 }, (_, i) => tick(NOON + 4500 + i * 1500, { fresh, metrics: null })));
+    const back = run(gone.state, Array.from({ length: 5 }, (_, i) => tick(NOON + 604_500 + i * 1500)));
+    expect([...gone.fires, ...back.fires].every((f) => f === null)).toBe(true);
+    expect(back.state.tracker.level).toBe('good');
+    expect(back.state.tiltDeg).toBe(0);
+  });
+
+  it('resets the tilt together with the level', () => {
+    const { state } = run(initialState(persisted(), NOON), slouch(NOON, 3));
+    expect(applyEvent(state, { type: 'pause', now: NOON + 4500 }, NOON + 4500).tiltDeg).toBe(0);
+    const stale = tick(NOON + 60_000, { fresh: false, metrics: null });
+    expect(reduceTick(state, stale).state.tiltDeg).toBe(0);
+  });
+
+  it('clears a missing face on an activity event', () => {
+    const start = initialState(persisted(), NOON);
+    const s = { ...start, session: { ...start.session, noFaceSince: NOON - 5000 } };
+    expect(applyEvent(s, { type: 'activity', activity: 'stretching' }, NOON).session.noFaceSince).toBeNull();
   });
 
   it('resets the level when monitoring is left', () => {

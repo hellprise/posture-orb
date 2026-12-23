@@ -1,6 +1,7 @@
 import { load, type Store } from '@tauri-apps/plugin-store';
 import { parseBaseline, parseSettings, type Settings } from '../contracts';
-import { pruneOld, type HourBucket, type StatsDb } from '../engine/core/stats';
+import { PAUSE_MS } from '../engine/core/session';
+import { dateKey, pruneOld, type HourBucket, type StatsDb } from '../engine/core/stats';
 import type { Baseline } from '../engine/core/types';
 
 export interface Persisted {
@@ -19,17 +20,21 @@ export interface KeyValue {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const isSeconds = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const isSeconds = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 3600;
 
-/** Keeps only well-formed days and hours. */
-function parseStats(raw: unknown): StatsDb {
+const HOUR_KEY = /^(1?[0-9]|2[0-3])$/;
+
+/** Keeps only well-formed days and hours, none later than tomorrow. */
+function parseStats(raw: unknown, now: number): StatsDb {
+  const today = new Date(now);
+  const tomorrow = dateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime());
   const db: StatsDb = {};
   if (!isRecord(raw)) return db;
   for (const [date, day] of Object.entries(raw)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isRecord(day)) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > tomorrow || !isRecord(day)) continue;
     const hours: Record<string, HourBucket> = {};
     for (const [hour, b] of Object.entries(day)) {
-      if (isRecord(b) && isSeconds(b.u) && isSeconds(b.s)) hours[hour] = { u: b.u, s: b.s };
+      if (HOUR_KEY.test(hour) && isRecord(b) && isSeconds(b.u) && isSeconds(b.s)) hours[hour] = { u: b.u, s: b.s };
     }
     if (Object.keys(hours).length > 0) db[date] = hours;
   }
@@ -55,8 +60,9 @@ export async function loadPersisted(app: KeyValue, stats: KeyValue, now: number)
   return {
     settings: parseSettings(settings),
     baseline: parseBaseline(baseline),
-    pausedUntil: typeof pausedUntil === 'number' && Number.isFinite(pausedUntil) && pausedUntil > now ? pausedUntil : null,
-    stats: pruneOld(parseStats(db), now),
+    pausedUntil:
+      typeof pausedUntil === 'number' && pausedUntil > now && pausedUntil <= now + PAUSE_MS ? pausedUntil : null,
+    stats: pruneOld(parseStats(db, now), now),
   };
 }
 

@@ -125,6 +125,15 @@ describe('authority', () => {
     expect(stats.data.get('db')).toBe(a.getState().stats);
   });
 
+  it('prunes old days when it writes stats', async () => {
+    const hour = { '9': { u: 3, s: 0 } };
+    const { a, stats, tick } = setup(persisted({ stats: { '2026-11-23': hour, '2026-11-24': hour } }));
+    tick();
+    await a.flush();
+    expect(Object.keys(stats.data.get('db') as object)).toEqual(['2026-11-24', '2026-12-23']);
+    expect(stats.data.get('db')).toBe(a.getState().stats);
+  });
+
   it('survives a failing store and a throwing subscriber', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const bad = { get: async () => undefined, set: () => Promise.reject(new Error('disk')), save: async () => {} };

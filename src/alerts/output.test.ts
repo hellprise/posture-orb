@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, type Settings, type Snapshot } from '../contracts';
+import { buildSnapshot, initialState, reduceTick } from '../state/reducer';
 import { deliverAlert } from './output';
 
 const snap = (s: Partial<Settings>): Snapshot => ({
@@ -35,6 +36,28 @@ describe('deliverAlert', () => {
       expect(out.chime).not.toHaveBeenCalled();
       expect(out.toast).not.toHaveBeenCalled();
     });
+
+  it('does not claim a duration on entering a level', () => {
+    const now = new Date(2026, 11, 23, 12).getTime();
+    let state = initialState({
+      settings: { ...DEFAULT_SETTINGS, style: 'toast' },
+      baseline: { pitchDeg: 0, rollDeg: 0, noseY: 0.5, ipd: 0.1, cameraId: 'cam-1', at: 0 },
+      pausedUntil: null,
+      stats: {},
+    }, now);
+    const out = { chime: vi.fn(), toast: vi.fn() };
+    for (let i = 0; i < 3; i++) {
+      const at = now + i * 1500;
+      const metrics = { pitchDeg: 13.6, yawDeg: 0, rollDeg: 0, noseY: 0.5, ipd: 0.1 };
+      const r = reduceTick(state, { now: at, fresh: true, metrics });
+      state = r.state;
+      if (r.fire) deliverAlert(r.fire, buildSnapshot(state, at), at, out);
+    }
+    expect(out.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Ease back up',
+      body: 'Head tilt 13.6°. Roll your shoulders back.',
+    });
+  });
 
   it('never throws', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

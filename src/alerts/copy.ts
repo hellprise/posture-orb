@@ -13,9 +13,13 @@ export function formatTimer(ms: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+const MIN_SHOWN_MS = 10_000;
+const MIN_SHOWN_TILT_DEG = 3;
+
+/** A duration or tilt too small to mean anything is left out. */
 export function toastCopy(level: 'mild' | 'severe', tiltDeg: number, forMs: number): { title: string; body: string } {
-  return {
-    title: statusText(level),
-    body: `Head tilt ${tiltDeg.toFixed(1)}° for ${formatTimer(forMs)}. Roll your shoulders back.`,
-  };
+  const advice = 'Roll your shoulders back.';
+  const held = forMs < MIN_SHOWN_MS ? '' : ` for ${formatTimer(forMs)}`;
+  const body = tiltDeg < MIN_SHOWN_TILT_DEG ? advice : `Head tilt ${tiltDeg.toFixed(1)}°${held}. ${advice}`;
+  return { title: statusText(level), body };
 }

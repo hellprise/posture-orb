@@ -54,6 +54,26 @@ describe('loadPersisted', () => {
     expect(p.stats).toEqual({ '2026-11-24': hour, '2026-12-22': { '11': { u: 1, s: 0 } } });
   });
 
+  it('drops a pause longer than one pause can be', async () => {
+    const load = async (pausedUntil: number) =>
+      (await loadPersisted(fakeKv({ pausedUntil }).kv, fakeKv().kv, NOON)).pausedUntil;
+    expect(await load(NOON + 3_600_000)).toBe(NOON + 3_600_000);
+    expect(await load(NOON + 3_600_001)).toBeNull();
+  });
+
+  it('drops impossible hours, seconds and future days', async () => {
+    const ok = { u: 3600, s: 0 };
+    const db = {
+      '2026-12-23': { '0': ok, '23': ok, '24': ok, '07': ok, '-1': ok, x: ok, '5': { u: 3601, s: 0 },
+        '6': { u: 0, s: -1 }, '7': { u: Infinity, s: 0 } },
+      '2026-12-24': { '1': ok },
+      '2026-12-25': { '1': ok },
+      '9999-01-01': { '1': ok },
+    };
+    const p = await loadPersisted(fakeKv().kv, fakeKv({ db }).kv, NOON);
+    expect(p.stats).toEqual({ '2026-12-23': { '0': ok, '23': ok }, '2026-12-24': { '1': ok } });
+  });
+
   it('uses defaults when get rejects', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const bad = { get: () => Promise.reject(new Error('io')), set: async () => {}, save: async () => {} };

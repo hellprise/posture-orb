@@ -1,6 +1,7 @@
 import type { Settings, Snapshot } from '../contracts';
 import { initTracker } from '../engine/core/classifier';
 import { deriveMode, type SessionEvent, type SessionState } from '../engine/core/session';
+import { pruneOld } from '../engine/core/stats';
 import type { Baseline, Mode } from '../engine/core/types';
 import type { KeyValue, Persisted } from './persistence';
 import {
@@ -48,8 +49,9 @@ export function createAuthority(d: { persisted: Persisted; app: KeyValue; stats:
   };
 
   const writeStats = (now: number) => {
-    const stats = state.stats;
-    if (stats === savedStats) return;
+    if (state.stats === savedStats) return;
+    const stats = pruneOld(state.stats, now);
+    state = { ...state, stats };
     savedStats = stats;
     lastStatsWrite = now;
     write(d.stats, 'db', stats, () => {
