@@ -254,14 +254,14 @@ describe('camera lifecycle', () => {
 });
 
 describe('which camera is asked for', () => {
-  it('uses the chosen camera with the baseline label when the ids agree', async () => {
-    const t = await setup({ settings: { cameraId: 'cam-1' } });
+  it('uses the chosen camera with its own label', async () => {
+    const t = await setup({ settings: { cameraId: 'cam-1', cameraLabel: 'FaceTime HD' } });
     expect(t.src.wants[0]).toEqual({ cameraId: 'cam-1', label: 'FaceTime HD' });
   });
 
-  it('asks for a chosen camera without a label when the baseline is from another one', async () => {
-    const t = await setup({ settings: { cameraId: 'cam-9' } });
-    expect(t.src.wants[0]).toEqual({ cameraId: 'cam-9', label: null });
+  it('never lends the baseline label to a chosen camera that has none', async () => {
+    const t = await setup({ settings: { cameraId: 'cam-1' } });
+    expect(t.src.wants[0]).toEqual({ cameraId: 'cam-1', label: null });
   });
 
   it('asks for the default without a baseline', async () => {
@@ -288,6 +288,42 @@ describe('which camera is asked for', () => {
     await settle();
     expect(t.src.wants.map((w) => w.cameraId)).toEqual(['cam-1', 'cam-9']);
     expect(t.src.isOpen).toBe(true);
+  });
+});
+
+describe('a chosen camera whose id changes between launches', () => {
+  it('stays recognised through launch, recalibration and pause', async () => {
+    const t = await setup({
+      start: false,
+      settings: { cameraId: 'brio-old', cameraLabel: 'Brio' },
+      baseline: { ...BASELINE, cameraId: 'brio-old', cameraLabel: 'Brio' },
+    });
+    const ids = ['facetime', 'brio-new'];
+    t.src.devices = {
+      open: async (id = 'facetime') => {
+        if (!ids.includes(id)) throw Object.assign(new Error(), { name: 'OverconstrainedError' });
+        return { deviceId: id, label: id === 'facetime' ? 'FaceTime' : 'Brio' };
+      },
+      list: async () => [{ deviceId: 'facetime', label: 'FaceTime' }, { deviceId: 'brio-new', label: 'Brio' }],
+      close: () => {},
+    };
+    // The fake's grab works once the chain has opened something.
+    t.engine.start();
+    await settle();
+    expect(t.authority.mode()).toBe('monitoring');
+
+    t.engine.enterCalibrate();
+    for (let i = 0; i < 31; i++) await t.frame();
+    expect(t.engine.ui().calibration.phase).toBe('saved');
+    t.engine.leave();
+    await settle();
+    expect(t.authority.mode()).toBe('monitoring');
+
+    t.authority.togglePause();
+    t.authority.togglePause();
+    await settle();
+    expect(t.authority.getState().camera).toEqual({ deviceId: 'brio-new', label: 'Brio' });
+    expect(t.authority.mode()).toBe('monitoring');
   });
 });
 

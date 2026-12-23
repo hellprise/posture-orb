@@ -18,7 +18,7 @@ describe('constants', () => {
   it('has the agreed default settings', () => {
     expect(DEFAULT_SETTINGS).toEqual({
       style: 'orb', orbLook: 'quiet', orbCorner: 'tl', glow: true, vibration: true, sound: false,
-      autoPause: true, sensitivity: 'balanced', cameraId: null, blurMild: '#F59E0B', blurSevere: '#EF4444',
+      autoPause: true, sensitivity: 'balanced', cameraId: null, cameraLabel: null, blurMild: '#F59E0B', blurSevere: '#EF4444',
     });
   });
 
@@ -46,7 +46,7 @@ describe('parseSettings', () => {
   it('keeps every valid field', () => {
     const custom = {
       style: 'notch', orbLook: 'liquid', orbCorner: 'bc', glow: false, vibration: false, sound: true,
-      autoPause: false, sensitivity: 'strict', cameraId: 'abc', blurMild: '#00ff00', blurSevere: '#0000FF',
+      autoPause: false, sensitivity: 'strict', cameraId: 'abc', cameraLabel: 'Brio', blurMild: '#00ff00', blurSevere: '#0000FF',
     };
     expect(parseSettings(custom)).toEqual(custom);
   });
@@ -68,6 +68,14 @@ describe('parseSettings', () => {
 
   it('drops unknown keys', () => {
     expect(parseSettings({ extra: 1 })).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('keeps a non-empty cameraLabel only next to a chosen camera', () => {
+    expect(parseSettings({ cameraId: 'usb-1', cameraLabel: 'Brio' }).cameraLabel).toBe('Brio');
+    expect(parseSettings({ cameraId: 'usb-1', cameraLabel: '' }).cameraLabel).toBeNull();
+    expect(parseSettings({ cameraId: 'usb-1', cameraLabel: 7 }).cameraLabel).toBeNull();
+    expect(parseSettings({ cameraLabel: 'Brio' }).cameraLabel).toBeNull();
+    expect(parseSettings({ cameraId: '', cameraLabel: 'Brio' }).cameraLabel).toBeNull();
   });
 
   it('turns an empty cameraId into null and keeps a non-empty one', () => {

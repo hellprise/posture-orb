@@ -15,6 +15,8 @@ export interface Settings {
   autoPause: boolean;
   sensitivity: Sensitivity;
   cameraId: string | null;
+  /** Ids can change between runs; the label finds the chosen camera again. */
+  cameraLabel: string | null;
   blurMild: string;
   blurSevere: string;
 }
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoPause: true,
   sensitivity: 'balanced',
   cameraId: null,
+  cameraLabel: null,
   blurMild: '#F59E0B',
   blurSevere: '#EF4444',
 };
@@ -57,6 +60,7 @@ const colour = (v: unknown, fallback: string): string =>
 export function parseSettings(raw: unknown): Settings {
   const r = isRecord(raw) ? raw : {};
   const d = DEFAULT_SETTINGS;
+  const cameraId = typeof r.cameraId === 'string' && r.cameraId !== '' ? r.cameraId : d.cameraId;
   return {
     style: oneOf(r.style, STYLES, d.style),
     orbLook: oneOf(r.orbLook, LOOKS, d.orbLook),
@@ -66,7 +70,8 @@ export function parseSettings(raw: unknown): Settings {
     sound: flag(r.sound, d.sound),
     autoPause: flag(r.autoPause, d.autoPause),
     sensitivity: oneOf(r.sensitivity, SENSITIVITIES, d.sensitivity),
-    cameraId: typeof r.cameraId === 'string' && r.cameraId !== '' ? r.cameraId : d.cameraId,
+    cameraId,
+    cameraLabel: cameraId !== null && typeof r.cameraLabel === 'string' && r.cameraLabel !== '' ? r.cameraLabel : null,
     blurMild: colour(r.blurMild, d.blurMild),
     blurSevere: colour(r.blurSevere, d.blurSevere),
   };

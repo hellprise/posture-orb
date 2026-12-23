@@ -139,7 +139,7 @@ export function createEngine(d: EngineDeps): Engine {
     const requested = settings.cameraId;
     const want =
       requested !== null
-        ? { cameraId: requested, label: baseline?.cameraId === requested ? (baseline.cameraLabel ?? null) : null }
+        ? { cameraId: requested, label: settings.cameraLabel }
         : { cameraId: baseline?.cameraId || null, label: baseline?.cameraLabel ?? null };
     retryTicks = 0;
     setCameraState('opening');

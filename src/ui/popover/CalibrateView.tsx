@@ -87,9 +87,19 @@ function Preview({ state, actions }: { state: PopoverState; actions: PopoverActi
   );
 }
 
+/** By id first, then by label: ids can change between runs. */
+const findCamera = (cameras: PopoverState['cameras'], id: string | null, label: string | null) =>
+  cameras.find((c) => c.deviceId === id) ?? (label ? cameras.find((c) => c.label === label) : undefined);
+
 export function CalibrateView({ state, actions }: { state: PopoverState; actions: PopoverActions }) {
   const { settings } = state.snapshot;
+  const { activeCamera } = state;
   const cameras = state.cameras.map((c, i) => ({ value: c.deviceId, label: c.label || `Camera ${i + 1}` }));
+  const shown =
+    (activeCamera && findCamera(state.cameras, activeCamera.deviceId, activeCamera.label)) ??
+    findCamera(state.cameras, settings.cameraId, settings.cameraLabel);
+  // With nothing to show, a real option would claim a camera and swallow the click that picks it.
+  const placeholder = { value: '', label: cameras.length ? 'Select a camera' : 'No camera found' };
 
   return (
     <div className="flex animate-view flex-col gap-3.5 motion-reduce:animate-none">
@@ -99,10 +109,13 @@ export function CalibrateView({ state, actions }: { state: PopoverState; actions
 
       <Select
         label="Camera source"
-        options={cameras.length ? cameras : [{ value: '', label: 'No camera found' }]}
-        value={cameras.length ? (settings.cameraId ?? cameras[0].value) : ''}
+        options={shown ? cameras : [placeholder, ...cameras]}
+        value={shown?.deviceId ?? ''}
         disabled={!cameras.length}
-        onChange={(cameraId) => actions.patchSettings({ cameraId })}
+        onChange={(cameraId) => {
+          const picked = state.cameras.find((c) => c.deviceId === cameraId);
+          if (picked) actions.patchSettings({ cameraId, cameraLabel: picked.label || null });
+        }}
       />
 
       <div className="flex flex-col gap-1.5">
