@@ -90,7 +90,7 @@ export function parseBaseline(raw: unknown): Baseline | null {
 
 /** Device ids can change between runs, so a non-empty label also identifies the camera. */
 export function baselineMatches(b: Baseline, cam: { deviceId: string; label: string }): boolean {
-  return b.cameraId === cam.deviceId || (!!b.cameraLabel && b.cameraLabel === cam.label);
+  return (b.cameraId !== '' && b.cameraId === cam.deviceId) || (!!b.cameraLabel && b.cameraLabel === cam.label);
 }
 
 export interface HourStat {

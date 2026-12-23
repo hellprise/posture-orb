@@ -47,9 +47,14 @@ export async function createLandmarker(
   return { landmarker: await create("CPU"), delegate: "CPU" };
 }
 
+const lastDetectAt = new WeakMap<FaceLandmarker, number>();
+
 /** Runs one detection on the current video frame; `null` when no face is found. */
 export function detectFrame(lm: FaceLandmarker, video: HTMLVideoElement): FrameDetection | null {
-  const result = lm.detectForVideo(video, performance.now());
+  // MediaPipe rejects a timestamp that does not grow, and `performance.now()` is coarse in some webviews.
+  const at = Math.max(performance.now(), (lastDetectAt.get(lm) ?? -1) + 1);
+  lastDetectAt.set(lm, at);
+  const result = lm.detectForVideo(video, at);
   const face = result.faceLandmarks[0];
   const m = result.facialTransformationMatrixes?.[0];
   if (!face || !m) return null;

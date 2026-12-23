@@ -9,6 +9,20 @@ export interface CameraHandle {
   deviceId: string;
 }
 
+const PLAY_TIMEOUT_MS = 8000;
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("camera did not start in time")), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Lists video inputs. Labels are empty until camera permission has been granted. */
 export async function listCameras(): Promise<CameraInfo[]> {
   const devices = await navigator.mediaDevices.enumerateDevices();
@@ -40,8 +54,8 @@ export async function openCamera(deviceId?: string): Promise<CameraHandle> {
         once: true,
       });
     });
-    await video.play();
-    await loaded;
+    // Only playback is timed: getUserMedia above may wait on a permission prompt for as long as it takes.
+    await withTimeout(Promise.all([video.play(), loaded]), PLAY_TIMEOUT_MS);
 
     const actual = stream.getVideoTracks()[0]?.getSettings().deviceId;
     return { stream, video, deviceId: actual ?? deviceId ?? "" };
