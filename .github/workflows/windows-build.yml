@@ -38,6 +38,10 @@ jobs:
       - name: install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      # Before the tests: the check that MediaPipe sends nothing out needs the model file.
+      - name: fetch bundled assets
+        run: pnpm assets
+
       - name: test engine core
         run: pnpm test
 
