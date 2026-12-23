@@ -1,0 +1,68 @@
+// Preview of the overlay windows' content (orb, and later notch and vignette) on the gallery's snapshot.
+import { useEffect, useRef, useState } from 'react';
+import type { Command, OrbLook, Snapshot } from '../contracts';
+import { orbStateFor, startLoop } from '../ui/orb/loop';
+import { Orb } from '../ui/orb/Orb';
+import { createOrbState, drawOrb, type OrbAnim, type OrbParams } from '../ui/orb/renderers';
+
+const LOOKS: OrbLook[] = ['dots', 'lines', 'liquid', 'wave', 'blob', 'quiet'];
+
+/** One look, always at 30 FPS. */
+function Look({ look, snapshot }: { look: OrbLook; snapshot: Snapshot }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const anim = useRef<OrbAnim>(null);
+  const latest = useRef(snapshot);
+
+  useEffect(() => {
+    latest.current = snapshot;
+  });
+
+  useEffect(() => {
+    const ctx = canvas.current?.getContext('2d');
+    if (!ctx) return;
+    return startLoop({
+      interval: () => 33,
+      draw: (dt, T) => {
+        const { mode, level, settings } = latest.current;
+        const params: OrbParams = {
+          state: orbStateFor(mode, level),
+          look,
+          glow: settings.glow,
+          vib: settings.vibration,
+          dpr: window.devicePixelRatio || 1,
+        };
+        anim.current ??= createOrbState(params);
+        drawOrb(ctx, anim.current, params, dt, T);
+      },
+    });
+  }, [look]);
+
+  return (
+    <figure className="flex flex-col items-center">
+      <canvas ref={canvas} className="size-[200px]" />
+      <figcaption className="text-[12px] text-muted">{look}</figcaption>
+    </figure>
+  );
+}
+
+export function OverlayGallery({ snapshot, onCommand }: { snapshot: Snapshot; onCommand(c: Command): void }) {
+  // Stands in for the Rust hover poller.
+  const [hovered, setHovered] = useState(false);
+
+  return (
+    <div className="flex flex-col items-center gap-4 font-ui">
+      <div className="flex flex-wrap justify-center">
+        {LOOKS.map((look) => (
+          <Look key={look} look={look} snapshot={snapshot} />
+        ))}
+      </div>
+      <div
+        className="rounded-[10px] border border-dashed border-line-strong"
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+      >
+        <Orb snapshot={snapshot} hovered={hovered} onCommand={onCommand} />
+      </div>
+    </div>
+  );
+}

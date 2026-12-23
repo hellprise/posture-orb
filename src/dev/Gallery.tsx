@@ -8,6 +8,7 @@ import { Select } from '../ui/controls/Select';
 import type { CalibrationUi, PopoverActions, PopoverState, PopoverView, StretchUi } from '../ui/popover/model';
 import { Popover } from '../ui/popover/Popover';
 import { mockActions, mockState } from './fixtures';
+import { OverlayGallery } from './OverlayGallery';
 
 const VIEWS: PopoverView[] = ['main', 'calibrate', 'stretch'];
 const MODES: Mode[] = ['monitoring', 'paused', 'away', 'call', 'calibrating', 'stretching', 'no-camera', 'needs-calibration'];
@@ -80,6 +81,10 @@ export function Gallery() {
         />
       </div>
       <Popover state={state} actions={actions} />
+      <OverlayGallery
+        snapshot={snapshot}
+        onCommand={(c) => (c.type === 'togglePause' ? actions.togglePause() : actions.openView('calibrate'))}
+      />
     </div>
   );
 }
