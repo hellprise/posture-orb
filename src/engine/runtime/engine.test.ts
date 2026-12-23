@@ -530,7 +530,12 @@ describe('stretch', () => {
 describe('freshness', () => {
   it('turns stale after 3 grabs without a new picture', () => {
     const fresh = createFreshness();
-    expect([1, 1, 1, 1, 1, 2].map(fresh)).toEqual([true, true, true, false, false, true]);
+    expect([0, 1, 1, 1, 1, 1, 2].map(fresh)).toEqual([false, true, true, true, false, false, true]);
+  });
+
+  it('never calls a picture fresh that has not moved since the open', () => {
+    const fresh = createFreshness();
+    expect([5, 5, 5, 5].map(fresh)).toEqual([false, false, false, false]);
   });
 });
 
@@ -792,6 +797,67 @@ describe('probe rate', () => {
     await t.tick(Math.ceil(PROBE_INTERVAL_MS / 1500));
     expect(t.src.wants).toHaveLength(3);
     expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
+describe('devicechange while the camera cannot be opened', () => {
+  it('opens a bounded number of times when every failure raises devicechange', async () => {
+    const t = await setup({ start: false });
+    t.src.error = new CameraError('missing');
+    const open = t.src.source.open;
+    t.src.source.open = async (...args) => {
+      if (t.src.wants.length < 500) t.devices.fire();
+      return open(...args);
+    };
+    t.engine.start();
+    for (let i = 0; i < 20; i++) await settle();
+    expect(t.src.wants.length).toBeLessThanOrEqual(3);
+  });
+
+  it('keeps a change from inside the window for a later tick', async () => {
+    const t = await setup();
+    t.src.lose();
+    t.src.error = new CameraError('missing');
+    await t.deviceChange();
+    t.src.error = null;
+    await t.deviceChange();
+    expect(t.authority.mode()).toBe('no-camera');
+    await t.tick(Math.ceil(PROBE_INTERVAL_MS / 1500));
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+
+  it('recovers when the clock was set back after a probe', async () => {
+    const t = await setup({ device: OTHER });
+    await t.deviceChange();
+    t.clock.now -= 3_600_000;
+    t.src.device = CAM;
+    await t.deviceChange();
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
+describe('inference during calibration', () => {
+  it('runs only while capturing', async () => {
+    const t = await setup({ start: false, hold: true });
+    let grabs = 0;
+    const grab = t.src.source.grab;
+    t.src.source.grab = () => {
+      grabs += 1;
+      return grab();
+    };
+    t.engine.start();
+    t.engine.enterCalibrate();
+    await t.frame();
+    expect(grabs).toBe(0);
+    t.src.release();
+    await settle();
+    await t.frame();
+    expect(grabs).toBe(1);
+    for (let i = 0; i < 30; i++) await t.frame();
+    expect(t.engine.ui().calibration.phase).toBe('saved');
+    const saved = grabs;
+    for (let i = 0; i < 20; i++) await t.frame();
+    expect(grabs).toBe(saved);
   });
 });
 

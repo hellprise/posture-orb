@@ -212,14 +212,19 @@ export function createEngine(d: EngineDeps): Engine {
     }
   }
 
-  /** Looks once whether the baseline's camera is back. Stays pending until it is allowed and due. */
+  const off = () => authority.getState().session.camera !== 'ok';
+
+  /**
+   * Looks once whether a camera that is off, or the baseline's, is back. Stays pending until it is allowed and due.
+   * `Math.abs`: a clock set back must not hold it for as long as it was moved.
+   */
   function probe(): void {
     if (!probePending) return;
-    if (!stranded()) {
+    if (!stranded() && !off()) {
       probePending = false;
       return;
     }
-    if (camera !== 'closed' || !allowed() || d.now() - lastProbeAt < PROBE_INTERVAL_MS) return;
+    if (camera !== 'closed' || !allowed() || Math.abs(d.now() - lastProbeAt) < PROBE_INTERVAL_MS) return;
     probePending = false;
     lastProbeAt = d.now();
     open();
@@ -231,10 +236,10 @@ export function createEngine(d: EngineDeps): Engine {
       deviceChanged = true;
       return;
     }
-    if (stranded()) {
+    if (stranded() || (off() && wanted())) {
       probePending = true;
       probe();
-    } else if (authority.getState().session.camera !== 'ok' && wanted()) open();
+    }
   }
 
   function handleLost(): void {
@@ -309,9 +314,11 @@ export function createEngine(d: EngineDeps): Engine {
   function onFrame(): void {
     batch(() => {
       if (view === null) return;
-      const picture = camera === 'open' ? grab() : null;
+      // Calibrate needs pictures only while it captures; the preview runs without inference.
+      const needed = view === 'stretch' || calibration.phase === 'capturing';
+      const picture = camera === 'open' && needed ? grab() : null;
       if (view === 'calibrate') {
-        if (picture?.fresh && calibration.phase === 'capturing') samples.push(picture.metrics);
+        if (picture?.fresh) samples.push(picture.metrics);
         advanceCapture();
       } else {
         advanceStretch(picture?.fresh ? picture.metrics : undefined);

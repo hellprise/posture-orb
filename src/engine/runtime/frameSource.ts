@@ -28,7 +28,7 @@ export interface FrameSource {
    */
   open(want: CameraWant, stillWanted: () => boolean): Promise<{ deviceId: string; label: string }>;
   close(): void;
-  /** fresh=false when the picture has not advanced for 3 consecutive grabs. */
+  /** fresh=false until the picture has advanced once, and when it has not for 3 consecutive grabs. */
   grab(): { fresh: boolean; metrics: HeadMetrics | null };
   onLost(cb: () => void): () => void;
   preview(): HTMLVideoElement | null;
@@ -40,10 +40,12 @@ export const STALE_GRABS = 3;
 export function createFreshness(): (time: number) => boolean {
   let last: number | null = null;
   let unchanged = 0;
+  let moved = false;
   return (time) => {
+    moved ||= last !== null && time !== last;
     unchanged = time === last ? unchanged + 1 : 0;
     last = time;
-    return unchanged < STALE_GRABS;
+    return moved && unchanged < STALE_GRABS;
   };
 }
 
@@ -128,10 +130,14 @@ export async function openWithFallback<H extends { deviceId: string }>(
 
 /**
  * Keeps one detector and drops it when it throws (a lost GPU context does not heal), so the next `load` makes a new one.
- * The replacement is suspect until it has detected once.
+ * The replacement is suspect until it has detected once. A GPU detector that never detects at all is replaced by a CPU
+ * one: creating it can succeed where running it cannot.
  */
-export function createDetector<L extends { close(): void }>(create: () => Promise<L>) {
+export function createDetector<L extends { close(): void }>(create: (prefer: 'GPU' | 'CPU') => Promise<L>) {
   let current: L | null = null;
+  let prefer: 'GPU' | 'CPU' = 'GPU';
+  /** The current detector has detected at least once. */
+  let proven = false;
   let loading: Promise<void> | null = null;
   let suspect = false;
 
@@ -141,12 +147,14 @@ export function createDetector<L extends { close(): void }>(create: () => Promis
     try {
       const value = detect(current);
       suspect = false;
+      proven = true;
       return { value };
     } catch (e) {
       const broken = current;
       current = null;
       loading = null;
       suspect = true;
+      if (!proven) prefer = 'CPU';
       try {
         broken.close();
       } catch (closing) {
@@ -159,9 +167,10 @@ export function createDetector<L extends { close(): void }>(create: () => Promis
   return {
     run,
     load: (): Promise<void> =>
-      (loading ??= create().then(
+      (loading ??= create(prefer).then(
         (created) => {
           current = created;
+          proven = false;
         },
         (e: unknown) => {
           loading = null; // try again next time
