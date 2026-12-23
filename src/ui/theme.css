@@ -1,0 +1,63 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Design map §6. The font tokens have their own names so that pages outside the popover keep their default font. */
+@theme {
+  --font-ui: "Inter Variable", system-ui, sans-serif;
+  --font-num: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --color-panel: #252623;
+  --color-panel-header: #33342f;
+  --color-raised: #3b3c37;
+  --color-line-strong: #51514f;
+  --color-selected: #2b2c28;
+  --color-button: #464646;
+  --color-sunken: #1b1c1a;
+  --color-fg: #f9faf7;
+  --color-muted: #9c9d98;
+  --color-accent: #b9f4bf;
+  --color-slouch: #fff39e;
+  --color-radio: #6b6c67;
+  --color-ring: #f2f5f9;
+  --color-good: #10b981;
+  --color-mild: #f59e0b;
+  --color-severe: #ef4444;
+  --color-idle: #6b7482;
+
+  --animate-view: view-in 0.25s ease;
+
+  /* The notch capsule's bars; it sets the period and the delay per bar. */
+  --animate-bars: bars 2s ease-in-out infinite;
+
+  @keyframes bars {
+    0%,
+    100% {
+      transform: scaleY(0.35);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+
+  @keyframes view-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+@layer base {
+  .popover :is(button, select) {
+    cursor: pointer;
+  }
+
+  .popover :is(button, select):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
