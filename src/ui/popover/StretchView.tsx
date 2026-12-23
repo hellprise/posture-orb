@@ -53,7 +53,7 @@ export function StretchView({ state, actions }: { state: PopoverState; actions: 
 
       <div className="relative h-[156px] overflow-hidden rounded-[10px] border border-raised bg-sunken">
         <svg
-          viewBox="0 0 346 156"
+          viewBox="0 14 346 156"
           role="img"
           aria-label="Target head position and your current position"
           className="absolute inset-0 size-full"
@@ -70,7 +70,7 @@ export function StretchView({ state, actions }: { state: PopoverState; actions: 
             tuck={tuck}
             strokeWidth="2.5"
             strokeLinecap="round"
-            className={`[transition:transform_1s_linear,stroke_.3s] ${reached ? 'stroke-accent' : 'stroke-fg'}`}
+            className={`[transition:transform_100ms_linear,stroke_.3s] ${reached ? 'stroke-accent' : 'stroke-fg'}`}
           />
         </svg>
         <span

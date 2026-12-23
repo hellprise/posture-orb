@@ -41,6 +41,12 @@ describe('StretchView', () => {
     expect(html).toContain('transform:rotate(9deg) translateX(0px)');
   });
 
+  it('moves the live head in 100 ms and leaves room above the hint', () => {
+    const html = render(STEP);
+    expect(html).toContain('[transition:transform_100ms_linear,stroke_.3s]');
+    expect(html).toContain('viewBox="0 14 346 156"');
+  });
+
   it('fills the progress bar as the step goes', () => {
     expect(render({ ...STEP, stepLeftSec: 15 })).toMatch(/width:6\.6+\d*%/);
     expect(render({ ...STEP, stepLeftSec: 0 })).toContain('width:100%');

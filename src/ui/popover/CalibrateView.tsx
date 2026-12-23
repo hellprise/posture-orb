@@ -47,7 +47,7 @@ function Preview({ state, actions }: { state: PopoverState; actions: PopoverActi
           className={`transition-[stroke] duration-[400ms] ${saved ? 'stroke-accent' : 'stroke-fg'}`}
         />
       </svg>
-      <span className="absolute top-2.5 left-2.5 flex items-center gap-1.5 text-[11px] text-muted">
+      <span className="absolute top-2.5 left-2.5 flex items-center gap-1.5 rounded-full bg-[rgba(9,11,15,.6)] px-2 py-0.5 text-[11px] text-muted">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-severe" />
         LIVE
       </span>
@@ -99,8 +99,9 @@ export function CalibrateView({ state, actions }: { state: PopoverState; actions
 
       <Select
         label="Camera source"
-        options={cameras}
-        value={settings.cameraId ?? cameras[0]?.value ?? ''}
+        options={cameras.length ? cameras : [{ value: '', label: 'No camera found' }]}
+        value={cameras.length ? (settings.cameraId ?? cameras[0].value) : ''}
+        disabled={!cameras.length}
         onChange={(cameraId) => actions.patchSettings({ cameraId })}
       />
 

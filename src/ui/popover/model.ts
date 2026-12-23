@@ -36,5 +36,6 @@ export interface PopoverActions {
   setLaunchAtLogin(on: boolean): void;
   openCameraSettings(): void;
   quit(): void;
+  /** Must keep a stable identity for the life of the popover: a new one would detach and re-attach the video. */
   attachPreview(el: HTMLDivElement | null): void;
 }

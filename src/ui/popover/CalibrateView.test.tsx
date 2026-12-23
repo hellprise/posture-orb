@@ -57,6 +57,17 @@ describe('CalibrateView', () => {
     expect(html).toContain('>Camera 3</option>');
   });
 
+  it('disables the camera select when there is no camera to choose', () => {
+    const html = render({ cameras: [] });
+    expect(html).toMatch(/<select[^>]*disabled=""/);
+    expect(html).toContain('>No camera found</option>');
+    expect(render()).not.toMatch(/<select[^>]*disabled=""/);
+  });
+
+  it('keeps the LIVE label readable over the video', () => {
+    expect(render()).toMatch(/<span class="[^"]*rounded-full[^"]*bg-\[rgba\(9,11,15,\.6\)\][^"]*">(<span[^>]*><\/span>)LIVE/);
+  });
+
   it('marks the current sensitivity', () => {
     const html = render({ snapshot: { settings: { ...DEFAULT_SETTINGS, sensitivity: 'strict' } } });
     expect(button(html, 'Strict')).toContain('aria-pressed="true"');
