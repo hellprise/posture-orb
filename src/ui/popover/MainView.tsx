@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useId } from 'react';
 import type { NotificationStyle, OrbCorner, OrbLook } from '../../contracts';
 import { Button } from '../controls/Button';
 import { Card } from '../controls/Card';
 import { ColorDots } from '../controls/ColorDots';
 import { Segmented } from '../controls/Segmented';
 import { Switch } from '../controls/Switch';
+import { CameraOff } from './CameraOff';
 import type { PopoverActions, PopoverState } from './model';
 import { UprightChart } from './UprightChart';
 
@@ -48,18 +49,26 @@ const SEVERE_TINTS = [
   { name: 'Neutral', hex: '#9C9D98' },
 ];
 
-export function MainView({ state, actions }: { state: PopoverState; actions: PopoverActions }) {
+interface MainViewProps {
+  state: PopoverState;
+  actions: PopoverActions;
+  /** Whether the accordion of the selected style card is open. */
+  expanded: boolean;
+  onExpandedChange(expanded: boolean): void;
+}
+
+export function MainView({ state, actions, expanded, onExpandedChange }: MainViewProps) {
   const { snapshot, platform } = state;
   const { settings } = snapshot;
-  const [expanded, setExpanded] = useState(true);
+  const styleHeading = useId();
 
   const card = (style: NotificationStyle) => ({
     id: style,
     selected: settings.style === style,
     onSelect: () => {
-      if (settings.style === style) return setExpanded(!expanded);
+      if (settings.style === style) return onExpandedChange(!expanded);
       actions.patchSettings({ style });
-      setExpanded(true);
+      onExpandedChange(true);
     },
   });
 
@@ -80,8 +89,12 @@ export function MainView({ state, actions }: { state: PopoverState; actions: Pop
         />
       </div>
 
-      <div className="flex flex-col gap-2">
-        <h2 className="text-[12px] font-medium text-muted">Notification Style</h2>
+      {snapshot.mode === 'no-camera' && <CameraOff compact actions={actions} />}
+
+      <div role="group" aria-labelledby={styleHeading} className="flex flex-col gap-2">
+        <h2 id={styleHeading} className="text-[12px] font-medium text-muted">
+          Notification Style
+        </h2>
 
         <Card
           {...card('orb')}

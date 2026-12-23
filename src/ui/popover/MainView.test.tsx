@@ -6,7 +6,8 @@ import { formatHm } from '../../engine/core/stats';
 import { MainView } from './MainView';
 import { Popover } from './Popover';
 
-const render = (state = mockState()) => renderToStaticMarkup(<MainView state={state} actions={mockActions} />);
+const render = (state = mockState(), expanded = true) =>
+  renderToStaticMarkup(<MainView state={state} actions={mockActions} expanded={expanded} onExpandedChange={() => {}} />);
 const tags = (html: string, attr: string) => html.match(new RegExp(`<button[^>]*${attr}[^>]*>`, 'g')) ?? [];
 const styled = (style: NotificationStyle) => mockState({ snapshot: { settings: { ...DEFAULT_SETTINGS, style } } });
 /** The switch button whose accessible name is `name`. */
@@ -58,6 +59,28 @@ describe('MainView', () => {
     expect(render(styled('toast'))).not.toContain('Orb look');
   });
 
+  it('does not mount the body of a collapsed card', () => {
+    const html = render(styled('orb'), false);
+    expect(html).not.toContain('Orb look');
+    expect(tags(html, 'data-style="orb"')[0]).toContain('aria-expanded="false"');
+  });
+
+  it('groups the style cards under the Notification Style heading', () => {
+    const html = render();
+    const id = html.match(/<h2 id="([^"]+)"[^>]*>Notification Style<\/h2>/)?.[1];
+    expect(id).toBeDefined();
+    expect(html).toContain(`role="group" aria-labelledby="${id}"`);
+  });
+
+  it('shows the compact camera-off block only without a camera', () => {
+    expect(render()).not.toContain('Open camera settings');
+    const html = render(mockState({ snapshot: { mode: 'no-camera' } }));
+    expect(html).toContain('Open camera settings');
+    expect(html).toContain('Pause monitoring');
+    expect(html.indexOf('Open camera settings')).toBeGreaterThan(html.indexOf('Auto-pause on calls / AFK'));
+    expect(html.indexOf('Open camera settings')).toBeLessThan(html.indexOf('Notification Style'));
+  });
+
   it('exposes switches with their state', () => {
     const html = render();
     expect(switchTag(html, 'Pause monitoring')).toContain('aria-checked="false"');
@@ -87,10 +110,18 @@ describe('Popover', () => {
   it.each([
     ['calibrate', 'Calibrate neutral posture'],
     ['stretch', 'Guided Neck Stretch'],
-  ] as const)('shows a placeholder for %s', (view, heading) => {
+  ] as const)('shows the %s view', (view, heading) => {
     const html = popover(mockState({ view }));
     expect(html).toContain(heading);
     expect(html).not.toContain('Pause monitoring');
+  });
+
+  it('is at most as tall as the viewport and scrolls only the body', () => {
+    const html = popover();
+    expect(html).toMatch(/class="popover[^"]*max-h-dvh/);
+    expect(html).toMatch(/<main class="[^"]*min-h-0[^"]*overflow-y-auto/);
+    expect(html).toMatch(/<header class="[^"]*shrink-0/);
+    expect(html).toMatch(/<footer class="[^"]*shrink-0/);
   });
 
   it.each([

@@ -5,7 +5,7 @@ const DOT: Record<Level, string> = { good: 'bg-good', mild: 'bg-mild', severe: '
 
 export function Header({ mode, level }: { mode: Mode; level: Level }) {
   return (
-    <header className="flex items-center justify-between border-b border-raised bg-panel-header px-4 py-3">
+    <header className="flex shrink-0 items-center justify-between border-b border-raised bg-panel-header px-4 py-3">
       <h1 className="text-[15px] font-semibold text-muted">PostureOrb</h1>
       <span className="flex h-7 items-center gap-2 rounded-full border border-line-strong bg-raised px-3 text-[12px]">
         <span

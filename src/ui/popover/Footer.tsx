@@ -1,6 +1,6 @@
 export function Footer({ onQuit }: { onQuit(): void }) {
   return (
-    <footer className="flex items-center justify-between border-t border-raised px-4 py-2">
+    <footer className="flex shrink-0 items-center justify-between border-t border-raised px-4 py-2">
       <span className="text-[11px] text-muted">100% local · zero cloud</span>
       <button type="button" onClick={onQuit} className="group flex h-8 items-center gap-[9px] rounded-[7px] text-[13px] font-medium text-fg">
         Quit

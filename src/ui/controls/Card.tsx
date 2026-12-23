@@ -16,9 +16,9 @@ interface CardProps {
 export function Card({ id, title, description, selected, onSelect, body, expanded = false }: CardProps) {
   const accordion = body !== undefined;
   const open = selected && expanded;
-  // The body stays mounted after deselection until it has finished collapsing.
-  const [mounted, setMounted] = useState(selected);
-  if (selected && !mounted) setMounted(true);
+  // The body is mounted while open, and until it has finished collapsing.
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
 
   return (
     <div
@@ -64,7 +64,7 @@ export function Card({ id, title, description, selected, onSelect, body, expande
         <div
           className={`grid transition-[grid-template-rows] duration-300 ease-[ease] ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
           onTransitionEnd={(e) => {
-            if (e.target === e.currentTarget && !selected) setMounted(false);
+            if (e.target === e.currentTarget && !open) setMounted(false);
           }}
         >
           <div className={`min-h-0 overflow-hidden transition-[visibility] duration-300 ${open ? 'visible' : 'invisible'}`}>
