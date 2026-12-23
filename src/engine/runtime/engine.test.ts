@@ -3,8 +3,11 @@ import { DEFAULT_SETTINGS, type Settings } from '../../contracts';
 import { createAuthority } from '../../state/authority';
 import type { KeyValue } from '../../state/persistence';
 import type { Baseline, HeadMetrics } from '../core/types';
-import { createEngine, RETRY_CAMERA_TICKS, STALE_REOPEN_TICKS } from './engine';
-import { CameraError, createFreshness, openWithFallback, toCameraError, type CameraWant, type FrameSource } from './frameSource';
+import { createEngine, PROBE_INTERVAL_MS, RETRY_CAMERA_TICKS, STALE_REOPEN_TICKS } from './engine';
+import {
+  CameraError, CameraUnwanted, createDetector, createFreshness, openWithFallback, toCameraError,
+  type CameraDevices, type CameraWant, type FrameSource,
+} from './frameSource';
 
 const CAM = { deviceId: 'cam-1', label: 'FaceTime HD' };
 const OTHER = { deviceId: 'cam-2', label: 'USB Cam' };
@@ -21,6 +24,9 @@ function fakeSource() {
   const lost = new Set<() => void>();
   const s = {
     wants: [] as CameraWant[],
+    stillWanted: (() => true) as () => boolean,
+    /** When set, opens go through the real candidate chain. */
+    devices: null as CameraDevices<{ deviceId: string; label: string }> | null,
     closes: 0,
     isOpen: false,
     /** What the next open resolves to. */
@@ -35,8 +41,14 @@ function fakeSource() {
     source: null as unknown as FrameSource,
   };
   s.source = {
-    async open(want) {
+    async open(want, stillWanted) {
       s.wants.push(want);
+      s.stillWanted = stillWanted;
+      if (s.devices) {
+        const found = await openWithFallback(want, s.devices, stillWanted);
+        s.isOpen = true;
+        return found;
+      }
       if (s.hold) await new Promise<void>((r) => (s.release = r));
       if (s.error) throw s.error;
       s.isOpen = true;
@@ -288,12 +300,14 @@ describe('another camera', () => {
     expect(t.authority.mode()).toBe('needs-calibration');
     expect(t.src.isOpen).toBe(false);
 
+    t.clock.now += PROBE_INTERVAL_MS;
     await t.deviceChange();
     expect(t.authority.mode()).toBe('needs-calibration');
     expect(t.src.isOpen).toBe(false);
     expect(t.src.wants).toHaveLength(3);
 
     t.src.device = CAM;
+    t.clock.now += PROBE_INTERVAL_MS;
     await t.deviceChange();
     expect(t.authority.mode()).toBe('monitoring');
     expect(t.src.isOpen).toBe(true);
@@ -476,6 +490,9 @@ describe('toCameraError', () => {
   });
 });
 
+const always = () => true;
+const named = (name: string) => Object.assign(new Error(name), { name });
+
 describe('openWithFallback', () => {
   function devices(list: { deviceId: string; label: string }[], labelsAfterOpen = false) {
     const log: (string | undefined)[] = [];
@@ -500,24 +517,24 @@ describe('openWithFallback', () => {
 
   it('takes the exact id', async () => {
     const d = devices([CAM, OTHER]);
-    await expect(openWithFallback({ cameraId: 'cam-2', label: null }, d.api)).resolves.toEqual(OTHER);
+    await expect(openWithFallback({ cameraId: 'cam-2', label: null }, d.api, always)).resolves.toEqual(OTHER);
   });
 
   it('falls back to the label', async () => {
     const d = devices([CAM, OTHER]);
-    await expect(openWithFallback({ cameraId: 'old', label: 'USB Cam' }, d.api)).resolves.toEqual(OTHER);
+    await expect(openWithFallback({ cameraId: 'old', label: 'USB Cam' }, d.api, always)).resolves.toEqual(OTHER);
     expect(d.log).toEqual(['old', 'cam-2']);
   });
 
   it('finds the label when labels appear only after a first open', async () => {
     const d = devices([CAM, OTHER], true);
-    await expect(openWithFallback({ cameraId: 'old', label: 'USB Cam' }, d.api)).resolves.toEqual(OTHER);
+    await expect(openWithFallback({ cameraId: 'old', label: 'USB Cam' }, d.api, always)).resolves.toEqual(OTHER);
     expect(d.closed).toEqual(['cam-1']);
   });
 
   it('ends on the default camera', async () => {
     const d = devices([CAM]);
-    await expect(openWithFallback({ cameraId: 'old', label: 'Gone' }, d.api)).resolves.toEqual(CAM);
+    await expect(openWithFallback({ cameraId: 'old', label: 'Gone' }, d.api, always)).resolves.toEqual(CAM);
   });
 
   it('stops at a refused permission', async () => {
@@ -525,6 +542,313 @@ describe('openWithFallback', () => {
     d.api.open = async () => {
       throw Object.assign(new Error(), { name: 'NotAllowedError' });
     };
-    await expect(openWithFallback({ cameraId: 'cam-1', label: null }, d.api)).rejects.toMatchObject({ kind: 'denied' });
+    await expect(openWithFallback({ cameraId: 'cam-1', label: null }, d.api, always)).rejects.toMatchObject({ kind: 'denied' });
+  });
+});
+
+describe('openWithFallback failures', () => {
+  /** The WebKit path: labels show only after the default camera is open. */
+  function late(over: { listFails?: boolean; lateError?: string }) {
+    let granted = false;
+    const closed: string[] = [];
+    const api = {
+      async open(id?: string) {
+        if (id === 'old') throw named('OverconstrainedError');
+        if (id === 'cam-2' && over.lateError) throw named(over.lateError);
+        granted = true;
+        return id === 'cam-2' ? OTHER : CAM;
+      },
+      async list() {
+        if (!granted) return [{ deviceId: 'cam-1', label: '' }];
+        if (over.listFails) throw named('InvalidStateError');
+        return [CAM, OTHER];
+      },
+      close: (h: { deviceId: string }) => void closed.push(h.deviceId),
+    };
+    return { closed, run: () => openWithFallback({ cameraId: 'old', label: 'USB Cam' }, api, always) };
+  }
+
+  it('returns the default camera when the list fails', async () => {
+    const d = late({ listFails: true });
+    await expect(d.run()).resolves.toEqual(CAM);
+    expect(d.closed).toEqual([]);
+  });
+
+  it('returns the default camera when the late device is not there', async () => {
+    const d = late({ lateError: 'NotFoundError' });
+    await expect(d.run()).resolves.toEqual(CAM);
+    expect(d.closed).toEqual([]);
+  });
+
+  it.each([['NotReadableError', 'missing'], ['NotAllowedError', 'denied']])(
+    'closes the default camera when the late device fails with %s',
+    async (lateError, kind) => {
+      const d = late({ lateError });
+      await expect(d.run()).rejects.toMatchObject({ kind });
+      expect(d.closed).toEqual(['cam-1']);
+    },
+  );
+
+  it('does not move on from a busy camera', async () => {
+    const tried: (string | undefined)[] = [];
+    const api = {
+      async open(id?: string): Promise<typeof CAM> {
+        tried.push(id);
+        throw named('NotReadableError');
+      },
+      list: async () => [CAM, OTHER],
+      close() {},
+    };
+    await expect(openWithFallback({ cameraId: 'cam-1', label: 'USB Cam' }, api, always)).rejects.toMatchObject({ kind: 'missing' });
+    expect(tried).toEqual(['cam-1']);
+  });
+
+  it('does not try the same device twice', async () => {
+    const tried: (string | undefined)[] = [];
+    const api = {
+      async open(id?: string) {
+        tried.push(id);
+        if (id !== undefined) throw named('OverconstrainedError');
+        return CAM;
+      },
+      list: async () => [CAM, OTHER],
+      close() {},
+    };
+    await openWithFallback({ cameraId: 'cam-2', label: 'USB Cam' }, api, always);
+    expect(tried).toEqual(['cam-2', undefined]);
+  });
+
+  it('stops the chain once the camera is not wanted', async () => {
+    let wanted = true;
+    const tried: (string | undefined)[] = [];
+    const api = {
+      async open(id?: string): Promise<typeof CAM> {
+        tried.push(id);
+        wanted = false;
+        throw named('OverconstrainedError');
+      },
+      list: async () => [CAM, OTHER],
+      close() {},
+    };
+    await expect(openWithFallback({ cameraId: 'old', label: 'USB Cam' }, api, () => wanted)).rejects.toBeInstanceOf(CameraUnwanted);
+    expect(tried).toEqual(['old']);
+  });
+
+  it('closes a stream that arrives too late', async () => {
+    let wanted = true;
+    const closed: string[] = [];
+    const api = {
+      async open() {
+        wanted = false;
+        return CAM;
+      },
+      list: async () => [CAM],
+      close: (h: { deviceId: string }) => void closed.push(h.deviceId),
+    };
+    await expect(openWithFallback({ cameraId: null, label: null }, api, () => wanted)).rejects.toBeInstanceOf(CameraUnwanted);
+    expect(closed).toEqual(['cam-1']);
+  });
+});
+
+describe('nothing opens while it is not wanted', () => {
+  it('holds a probe during a pause and runs it once after resume', async () => {
+    const t = await setup({ device: OTHER });
+    t.authority.togglePause();
+    await t.deviceChange();
+    await t.deviceChange();
+    await t.tick(30);
+    expect(t.src.wants).toHaveLength(1);
+    t.authority.togglePause();
+    await settle();
+    await t.tick(30);
+    expect(t.src.wants).toHaveLength(2);
+    expect(t.src.isOpen).toBe(false);
+  });
+
+  it('holds a probe during a call', async () => {
+    const t = await setup({ device: OTHER });
+    t.authority.dispatch({ type: 'mic', now: t.clock.now, busy: true });
+    await t.deviceChange();
+    await t.tick(30);
+    expect(t.src.wants).toHaveLength(1);
+    t.authority.dispatch({ type: 'mic', now: t.clock.now, busy: false });
+    await t.tick(30);
+    expect(t.src.wants).toHaveLength(2);
+  });
+
+  it('opens no second camera when a slow open fails during a pause', async () => {
+    const t = await setup({ hold: true });
+    t.authority.patchSettings({ cameraId: 'cam-9' });
+    t.authority.togglePause();
+    t.src.error = new CameraError('missing');
+    t.src.release();
+    await settle();
+    await t.tick(30);
+    expect(t.src.wants).toHaveLength(1);
+  });
+
+  it('tells the source when the camera stopped being wanted', async () => {
+    const t = await setup({ hold: true });
+    expect(t.src.stillWanted()).toBe(true);
+    t.authority.togglePause();
+    expect(t.src.stillWanted()).toBe(false);
+  });
+
+  it('reopens after an abandoned open once it is wanted again', async () => {
+    const t = await setup({ hold: true });
+    t.src.error = new CameraUnwanted() as unknown as CameraError;
+    t.src.release();
+    await Promise.resolve();
+    t.src.error = null;
+    t.src.hold = false;
+    await settle();
+    expect(t.src.isOpen).toBe(true);
+    expect(t.authority.getState().session.camera).toBe('ok');
+  });
+
+  it('opens at once on resume, whatever the camera status was', async () => {
+    const t = await setup();
+    t.src.lose();
+    t.authority.togglePause();
+    await t.deviceChange();
+    expect(t.src.wants).toHaveLength(1);
+    t.authority.togglePause();
+    await settle();
+    expect(t.src.isOpen).toBe(true);
+  });
+});
+
+describe('probe rate', () => {
+  it('stays bounded when the opens themselves fire devicechange', async () => {
+    const t = await setup({ device: OTHER });
+    const open = t.src.source.open;
+    let events = 0;
+    t.src.source.open = (...args) => {
+      for (let i = 0; i < 2 && events < 200; i++, events++) queueMicrotask(() => t.devices.fire());
+      return open(...args);
+    };
+    await t.deviceChange();
+    for (let i = 0; i < 50; i++) await settle();
+    expect(t.src.wants).toHaveLength(2);
+  });
+
+  it('handles a devicechange from inside the window on a later tick', async () => {
+    const t = await setup({ device: OTHER });
+    await t.deviceChange();
+    t.src.device = CAM;
+    await t.deviceChange();
+    expect(t.src.wants).toHaveLength(2);
+    await t.tick(Math.ceil(PROBE_INTERVAL_MS / 1500));
+    expect(t.src.wants).toHaveLength(3);
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
+describe('a camera that is busy for a moment', () => {
+  it('comes back by itself with the old baseline', async () => {
+    let busy = true;
+    const t = await setup({ start: false });
+    t.src.devices = {
+      async open(id?: string) {
+        if (id === 'cam-1' && busy) throw named('NotReadableError');
+        return id === 'cam-1' ? CAM : OTHER;
+      },
+      list: async () => [OTHER, CAM],
+      close() {},
+    };
+    t.engine.start();
+    await settle();
+    expect(t.authority.mode()).toBe('no-camera');
+    busy = false;
+    await t.tick(RETRY_CAMERA_TICKS);
+    expect(t.authority.mode()).toBe('monitoring');
+    expect(t.authority.getState().baseline).toEqual(BASELINE);
+  });
+});
+
+describe('redo with a frozen camera', () => {
+  it('reopens the camera when the last capture got no fresh frame', async () => {
+    const t = await setup();
+    t.src.fresh = false;
+    t.engine.enterCalibrate();
+    for (let i = 0; i < 30; i++) await t.frame();
+    expect(t.engine.ui().calibration.phase).toBe('failed');
+    t.engine.redoCalibration();
+    await settle();
+    expect(t.src.closes).toBe(1);
+    expect(t.src.wants).toHaveLength(2);
+    t.src.fresh = true;
+    for (let i = 0; i < 30; i++) await t.frame();
+    expect(t.engine.ui().calibration.phase).toBe('saved');
+    t.engine.redoCalibration();
+    expect(t.src.wants).toHaveLength(2);
+  });
+});
+
+describe('a detector that throws', () => {
+  function factory() {
+    const made: { closed: boolean }[] = [];
+    const state = { broken: false };
+    const create = async () => {
+      const lm = {
+        closed: false,
+        close() {
+          lm.closed = true;
+        },
+        detect: () => {
+          if (state.broken) throw new Error('context lost');
+          return UPRIGHT;
+        },
+      };
+      made.push(lm);
+      return lm;
+    };
+    return { made, state, detector: createDetector(create) };
+  }
+
+  it('is closed and replaced on the next load', async () => {
+    const f = factory();
+    await f.detector.load();
+    f.state.broken = true;
+    expect(() => f.detector.run((l) => l.detect())).toThrow('context lost');
+    expect(f.made[0].closed).toBe(true);
+    expect(f.detector.run((l) => l.detect())).toBeNull();
+    f.state.broken = false;
+    await f.detector.load();
+    f.detector.verify((l) => l.detect());
+    expect(f.made).toHaveLength(2);
+    expect(f.detector.run((l) => l.detect())).toEqual({ value: UPRIGHT });
+  });
+
+  it('turns the camera missing when the replacement throws too, until one works', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const f = factory();
+    const t = await setup({ start: false });
+    const open = t.src.source.open;
+    t.src.source.open = async (...args) => {
+      await f.detector.load();
+      const found = await open(...args);
+      try {
+        f.detector.verify((l) => l.detect());
+      } catch {
+        t.src.source.close();
+        throw new CameraError('missing');
+      }
+      return found;
+    };
+    t.src.source.grab = () => {
+      const found = f.detector.run((l) => l.detect());
+      return found ? { fresh: true, metrics: found.value } : { fresh: false, metrics: null };
+    };
+    t.engine.start();
+    await settle();
+    f.state.broken = true;
+    await t.tick(STALE_REOPEN_TICKS + 1);
+    expect(t.authority.mode()).toBe('no-camera');
+    await t.tick(RETRY_CAMERA_TICKS * 3);
+    expect(t.authority.mode()).toBe('no-camera');
+    f.state.broken = false;
+    await t.tick(RETRY_CAMERA_TICKS);
+    expect(t.authority.mode()).toBe('monitoring');
   });
 });

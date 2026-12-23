@@ -5,10 +5,12 @@ import { CALIBRATION_MS, summarizeCalibration } from '../core/calibration';
 import { cameraWanted, deriveMode } from '../core/session';
 import { TUCK_IPD_RATIO, stretchPhase, targetReached } from '../core/stretch';
 import type { HeadMetrics } from '../core/types';
-import { CameraError, type FrameSource } from './frameSource';
+import { CameraError, CameraUnwanted, type FrameSource } from './frameSource';
 
 export const STALE_REOPEN_TICKS = 10;
 export const RETRY_CAMERA_TICKS = 20;
+/** Opening a camera can itself raise `devicechange`, so probes for another one are spaced out. */
+export const PROBE_INTERVAL_MS = 10_000;
 
 export interface EngineDeps {
   source: FrameSource;
@@ -45,6 +47,11 @@ export function createEngine(d: EngineDeps): Engine {
   let staleTicks = 0;
   let retryTicks = 0;
   let deviceChanged = false;
+  let probePending = false;
+  let lastProbeAt = -Infinity;
+  let wasWanted = false;
+  /** The last finished capture got no fresh frame. */
+  let captureBlind = false;
 
   let view: 'calibrate' | 'stretch' | null = null;
   let calibration = NOT_CALIBRATING;
@@ -95,6 +102,15 @@ export function createEngine(d: EngineDeps): Engine {
     return cameraWanted(deriveMode({ ...session, camera: 'ok' }, d.now()));
   }
 
+  /** Not paused and not on a call (or asked for by a view), whatever the camera and baseline say. */
+  function allowed(): boolean {
+    const { session } = authority.getState();
+    return cameraWanted(deriveMode({ ...session, camera: 'ok', hasBaseline: true }, d.now()));
+  }
+
+  /** The one gate for every open, during it as well as before. */
+  const openable = () => running && allowed() && (wanted() || stranded());
+
   /** There is a baseline, but the last camera opened was not the one it was taken with. */
   function stranded(): boolean {
     const { baseline, session } = authority.getState();
@@ -115,6 +131,10 @@ export function createEngine(d: EngineDeps): Engine {
 
   function open(): void {
     if (!running || camera !== 'closed') return;
+    if (!openable()) {
+      if (stranded()) probePending = true; // runs when the pause or the call ends
+      return;
+    }
     const { settings, baseline } = authority.getState();
     const requested = settings.cameraId;
     const want =
@@ -123,7 +143,7 @@ export function createEngine(d: EngineDeps): Engine {
         : { cameraId: baseline?.cameraId || null, label: baseline?.cameraLabel ?? null };
     retryTicks = 0;
     setCameraState('opening');
-    new Promise<{ deviceId: string; label: string }>((resolve) => resolve(source.open(want))).then(
+    new Promise<{ deviceId: string; label: string }>((resolve) => resolve(source.open(want, openable))).then(
       (opened) => batch(() => onOpened(opened, requested)),
       (e: unknown) => batch(() => onOpenFailed(e, requested)),
     );
@@ -134,7 +154,7 @@ export function createEngine(d: EngineDeps): Engine {
   function onOpened(opened: { deviceId: string; label: string }, requested: string | null): void {
     if (!running || choiceChanged(requested)) {
       close();
-      if (running && (wanted() || stranded())) open();
+      open();
       return;
     }
     device = opened;
@@ -155,7 +175,9 @@ export function createEngine(d: EngineDeps): Engine {
       open();
       return;
     }
-    authority.dispatch({ type: 'camera', status: e instanceof CameraError ? e.kind : 'missing' });
+    // Given up on the way: nothing is wrong with the camera. It may be wanted again by now.
+    if (e instanceof CameraUnwanted) open();
+    else authority.dispatch({ type: 'camera', status: e instanceof CameraError ? e.kind : 'missing' });
     afterOpen();
   }
 
@@ -179,10 +201,28 @@ export function createEngine(d: EngineDeps): Engine {
       if (view === 'calibrate') setCalibration(NOT_CALIBRATING);
       if (camera === 'open') close();
     }
-    if (camera === 'open' && !wanted()) close();
+    const now = wanted();
+    const rose = now && !wasWanted;
+    wasWanted = now;
+    if (camera === 'open' && !now) close();
     else if (camera === 'closed') {
-      if ((wanted() && (session.camera === 'ok' || switched)) || (switched && stranded())) open();
+      // Wanted again (resume, end of a call): open at once, even a camera that was off.
+      if ((now && (rose || switched || session.camera === 'ok')) || (switched && stranded())) open();
+      else probe();
     }
+  }
+
+  /** Looks once whether the baseline's camera is back. Stays pending until it is allowed and due. */
+  function probe(): void {
+    if (!probePending) return;
+    if (!stranded()) {
+      probePending = false;
+      return;
+    }
+    if (camera !== 'closed' || !allowed() || d.now() - lastProbeAt < PROBE_INTERVAL_MS) return;
+    probePending = false;
+    lastProbeAt = d.now();
+    open();
   }
 
   function handleDeviceChange(): void {
@@ -191,8 +231,10 @@ export function createEngine(d: EngineDeps): Engine {
       deviceChanged = true;
       return;
     }
-    const off = authority.getState().session.camera !== 'ok';
-    if ((off && wanted()) || stranded()) open();
+    if (stranded()) {
+      probePending = true;
+      probe();
+    } else if (authority.getState().session.camera !== 'ok' && wanted()) open();
   }
 
   function handleLost(): void {
@@ -228,6 +270,7 @@ export function createEngine(d: EngineDeps): Engine {
       setCalibration({ phase: 'capturing', secondsLeft: Math.ceil((CALIBRATION_MS - elapsed) / 1000) });
       return;
     }
+    captureBlind = samples.length === 0;
     const result = summarizeCalibration(samples, device.deviceId, now);
     if (result.ok) authority.setBaseline({ ...result.baseline, cameraLabel: device.label });
     setCalibration({ phase: result.ok ? 'saved' : 'failed', secondsLeft: 0 });
@@ -282,10 +325,11 @@ export function createEngine(d: EngineDeps): Engine {
       if (view === 'calibrate') advanceCapture();
       advanceStretch();
 
-      if (camera === 'closed' && authority.getState().session.camera !== 'ok' && (wanted() || stranded())) {
+      if (camera === 'closed' && authority.getState().session.camera !== 'ok' && openable()) {
         retryTicks += 1;
         if (retryTicks >= RETRY_CAMERA_TICKS) open();
       } else retryTicks = 0;
+      probe();
 
       const picture = view === null && camera === 'open' ? grab() : null;
       if (picture) staleTicks = picture.fresh ? 0 : staleTicks + 1;
@@ -311,6 +355,7 @@ export function createEngine(d: EngineDeps): Engine {
   function enter(next: 'calibrate' | 'stretch'): void {
     batch(() => {
       view = next;
+      captureBlind = false;
       staleTicks = 0;
       samples = [];
       setCalibration(NOT_CALIBRATING);
@@ -342,6 +387,7 @@ export function createEngine(d: EngineDeps): Engine {
     start() {
       if (running) return;
       running = true;
+      wasWanted = false;
       chosenCameraId = authority.getState().settings.cameraId;
       unsubscribe = [
         authority.subscribe(() => batch(reconcile)),
@@ -350,22 +396,27 @@ export function createEngine(d: EngineDeps): Engine {
         d.onDeviceChange(() => batch(handleDeviceChange)),
       ];
       syncRealtime();
-      batch(() => {
-        if (wanted()) open();
-      });
+      batch(reconcile);
     },
     stop() {
       if (!running) return;
       running = false; // first, so that leaving the view cannot open anything
       leave();
       deviceChanged = false;
+      probePending = false;
       for (const off of unsubscribe) off();
       unsubscribe = [];
       // An open in flight is closed when it arrives.
       if (camera === 'open') batch(close);
     },
     enterCalibrate: () => enter('calibrate'),
-    redoCalibration: () => enter('calibrate'),
+    redoCalibration() {
+      batch(() => {
+        // A frozen picture does not thaw by itself: take a new stream.
+        if (view === 'calibrate' && captureBlind && camera === 'open') close();
+        enter('calibrate');
+      });
+    },
     enterStretch: () => enter('stretch'),
     leave,
     ui: () => ({ calibration, stretch }),

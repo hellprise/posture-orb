@@ -1,27 +1,17 @@
-import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import { computeMetrics } from '../core/metrics';
 import { DEFAULT_POSE_CONVENTION } from '../core/poseConvention';
 import { closeCamera, listCameras, openCamera, type CameraHandle } from './camera';
-import { createFreshness, openWithFallback, toCameraError, type FrameSource } from './frameSource';
+import {
+  CameraError, CameraUnwanted, createDetector, createFreshness, openWithFallback, toCameraError, type FrameSource,
+} from './frameSource';
 import { createLandmarker, detectFrame } from './landmarker';
 
-/** A `<video>` fed by getUserMedia, read by one FaceLandmarker for the life of the source. */
+/** A `<video>` fed by getUserMedia, read by one FaceLandmarker until it throws. */
 export function createVideoFrameSource(): FrameSource {
-  let loading: Promise<FaceLandmarker> | null = null;
-  let landmarker: FaceLandmarker | null = null;
+  const detector = createDetector(async () => (await createLandmarker('GPU')).landmarker);
   let camera: CameraHandle | null = null;
   let isFresh = createFreshness();
   const lost = new Set<() => void>();
-
-  const loadLandmarker = () =>
-    (loading ??= createLandmarker('GPU').then(
-      (created) => (landmarker = created.landmarker),
-      (e: unknown) => {
-        loading = null; // try again next time
-        console.warn('could not create the FaceLandmarker', e);
-        throw e;
-      },
-    ));
 
   const close = () => {
     if (camera) closeCamera(camera);
@@ -29,11 +19,22 @@ export function createVideoFrameSource(): FrameSource {
   };
 
   return {
-    async open(want) {
+    async open(want, stillWanted) {
       close();
       try {
-        await loadLandmarker();
-        const handle = await openWithFallback(want, { open: openCamera, list: listCameras, close: closeCamera });
+        await detector.load().catch((e: unknown) => {
+          console.warn('could not create the FaceLandmarker', e);
+          throw new CameraError('missing');
+        });
+        const devices = { open: openCamera, list: listCameras, close: closeCamera };
+        const handle = await openWithFallback(want, devices, stillWanted);
+        try {
+          detector.verify((landmarker) => detectFrame(landmarker, handle.video));
+        } catch (e) {
+          console.warn('the new FaceLandmarker does not work either', e);
+          closeCamera(handle);
+          throw new CameraError('missing');
+        }
         camera = handle;
         isFresh = createFreshness();
         const track = handle.stream.getVideoTracks()[0];
@@ -42,14 +43,16 @@ export function createVideoFrameSource(): FrameSource {
         });
         return { deviceId: handle.deviceId, label: track.label };
       } catch (e) {
-        throw toCameraError(e);
+        throw e instanceof CameraUnwanted ? e : toCameraError(e);
       }
     },
     close,
     grab() {
-      if (!camera || !landmarker || !isFresh(camera.video.currentTime)) return { fresh: false, metrics: null };
+      if (!camera || !isFresh(camera.video.currentTime)) return { fresh: false, metrics: null };
       const { video } = camera;
-      const found = detectFrame(landmarker, video);
+      const result = detector.run((landmarker) => detectFrame(landmarker, video));
+      if (!result) return { fresh: false, metrics: null };
+      const found = result.value;
       const frame = { width: video.videoWidth, height: video.videoHeight };
       return {
         fresh: true,
