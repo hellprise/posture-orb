@@ -167,7 +167,12 @@ export function MainView({ state, actions, expanded, onExpandedChange }: MainVie
 
       <UprightChart hours={snapshot.todayHours} uprightTodaySec={snapshot.uprightTodaySec} />
 
-      <Button size="lg" onClick={() => actions.openView('stretch')}>
+      <Button
+        size="lg"
+        className="disabled:cursor-default disabled:opacity-50 disabled:hover:bg-button"
+        disabled={snapshot.mode === 'needs-calibration' || snapshot.mode === 'no-camera'}
+        onClick={() => actions.openView('stretch')}
+      >
         45s Guided Neck Stretch
       </Button>
     </div>
