@@ -1,4 +1,5 @@
 import { STEP_SEC, STRETCH_STEPS } from '../../engine/core/stretch';
+import { clock } from '../clock';
 import { Button } from '../controls/Button';
 import { HeadGlyph } from './HeadGlyph';
 import type { PopoverActions, PopoverState, StretchUi } from './model';
@@ -19,12 +20,6 @@ const TARGETS = [
   { rollDeg: 22, tuck: 0 },
   { rollDeg: 0, tuck: 1 },
 ] as const;
-
-/** `m:ss` */
-function clock(sec: number): string {
-  const s = Math.max(0, Math.ceil(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
 
 export function StretchView({ state, actions }: { state: PopoverState; actions: PopoverActions }) {
   const { index, stepLeftSec, totalLeftSec, reached, rollDeg, tuck } = state.stretch ?? NOT_STARTED;

@@ -1,6 +1,8 @@
-// Preview of the overlay windows' content (orb, and later notch and vignette) on the gallery's snapshot.
+// Preview of the overlay windows' content (orb, notch and vignette) on the gallery's snapshot.
 import { useEffect, useRef, useState } from 'react';
 import type { Command, OrbLook, Snapshot } from '../contracts';
+import { EdgeVignette } from '../ui/blur/EdgeVignette';
+import { Notch } from '../ui/notch/Notch';
 import { orbStateFor, startLoop } from '../ui/orb/loop';
 import { Orb } from '../ui/orb/Orb';
 import { createOrbState, drawOrb, type OrbAnim, type OrbParams } from '../ui/orb/renderers';
@@ -49,8 +51,24 @@ export function OverlayGallery({ snapshot, onCommand }: { snapshot: Snapshot; on
   // Stands in for the Rust hover poller.
   const [hovered, setHovered] = useState(false);
 
+  const [now, setNow] = useState(() => Date.now());
+  // The mock's `levelSince` is 0: count from the last level or mode change instead.
+  const [since, setSince] = useState(now);
+  useEffect(() => {
+    setSince(Date.now());
+  }, [snapshot.mode, snapshot.level]);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
   return (
     <div className="flex flex-col items-center gap-4 font-ui">
+      <Notch snapshot={{ ...snapshot, levelSince: since }} now={now} />
+      {/* Stands in for the screen. */}
+      <div className="relative h-[450px] w-[720px] overflow-hidden rounded-[10px] bg-[#0B0D10]">
+        <EdgeVignette snapshot={snapshot} />
+      </div>
       <div className="flex flex-wrap justify-center">
         {LOOKS.map((look) => (
           <Look key={look} look={look} snapshot={snapshot} />

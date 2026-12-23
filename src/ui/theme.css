@@ -26,6 +26,19 @@
 
   --animate-view: view-in 0.25s ease;
 
+  /* The notch capsule's bars; it sets the period and the delay per bar. */
+  --animate-bars: bars 2s ease-in-out infinite;
+
+  @keyframes bars {
+    0%,
+    100% {
+      transform: scaleY(0.35);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+
   @keyframes view-in {
     from {
       opacity: 0;
