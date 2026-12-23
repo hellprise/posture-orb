@@ -38,10 +38,17 @@ export function initTracker(now: number): LevelTracker {
 
 const RANK: Record<Level, number> = { good: 0, mild: 1, severe: 2 };
 
+/**
+ * Every reading worse than the level counts towards one streak, and the level becomes the mildest of them; better
+ * readings work the same way and give the worst of them.
+ */
 export function stepTracker(t: LevelTracker, raw: Level, now: number): LevelTracker {
   if (raw === t.level) return { ...t, pending: null, streak: 0 };
-  const streak = t.pending === raw ? t.streak + 1 : 1;
-  const needed = RANK[raw] > RANK[t.level] ? WORSEN_TICKS : IMPROVE_TICKS;
-  if (streak >= needed) return { level: raw, since: now, pending: null, streak: 0 };
-  return { ...t, pending: raw, streak };
+  const worse = RANK[raw] > RANK[t.level];
+  const running = t.pending !== null && RANK[t.pending] > RANK[t.level] === worse ? t.pending : null;
+  const streak = running ? t.streak + 1 : 1;
+  // The one closer to the current level.
+  const next = running && Math.abs(RANK[running] - RANK[t.level]) < Math.abs(RANK[raw] - RANK[t.level]) ? running : raw;
+  if (streak >= (worse ? WORSEN_TICKS : IMPROVE_TICKS)) return { level: next, since: now, pending: null, streak: 0 };
+  return { ...t, pending: next, streak };
 }

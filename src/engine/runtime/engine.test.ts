@@ -327,6 +327,21 @@ describe('a chosen camera whose id changes between launches', () => {
   });
 });
 
+describe('a pause over an unplugged camera', () => {
+  it('stays paused through the replug and monitors at once on resume', async () => {
+    const t = await setup();
+    t.src.lose();
+    t.authority.togglePause();
+    expect(t.authority.mode()).toBe('paused');
+    await t.deviceChange();
+    await t.tick(RETRY_CAMERA_TICKS * 2);
+    expect(t.authority.mode()).toBe('paused');
+    t.authority.togglePause();
+    await settle();
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
 describe('another camera', () => {
   it('keeps the old baseline through undock and redock', async () => {
     const t = await setup();
