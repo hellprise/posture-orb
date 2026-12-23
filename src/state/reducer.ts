@@ -87,7 +87,11 @@ export function reduceTick(s: AuthorityState, t: TickInput): { state: AuthorityS
     stats = addTick(stats, now, tracker.level, mode);
   }
 
-  const { state: alerts, fire } = stepAlerts(s.alerts, tracker.level, mode, now);
+  // A missing face must never alert (spec §5.4): while monitoring, alerts only step on ticks that saw one.
+  const { state: alerts, fire } =
+    mode === 'monitoring' && metrics === null
+      ? { state: s.alerts, fire: null }
+      : stepAlerts(s.alerts, tracker.level, mode, now);
   return { state: { ...s, session, tracker, alerts, stats, tiltDeg: tilt, lastTickAt: now }, fire };
 }
 

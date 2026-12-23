@@ -113,6 +113,24 @@ describe('reduceTick', () => {
     expect(r.state.stats).toBe(state.stats);
   });
 
+  it('never alerts while the face is missing, then repeats once when it returns', () => {
+    const start = initialState(persisted({}, { autoPause: false }), NOON);
+    const before: AuthorityState = {
+      ...start,
+      tracker: { level: 'severe', since: NOON, pending: null, streak: 0 },
+      alerts: { lastFireAt: NOON - 3_600_000, lastLevel: 'severe' },
+    };
+    const away = Array.from({ length: 400 }, (_, i) => tick(NOON + i * 1500, { metrics: null })); // 10 min
+    const gone = run(before, away);
+    expect(gone.fires.every((f) => f === null)).toBe(true);
+    expect(gone.state.alerts).toEqual(before.alerts);
+    expect(gone.state.tracker.level).toBe('severe');
+
+    const back = Array.from({ length: 4 }, (_, i) =>
+      tick(NOON + 600_000 + i * 1500, { metrics: { ...UPRIGHT, pitchDeg: 25 } }));
+    expect(run(gone.state, back).fires).toEqual(['severe', null, null, null]);
+  });
+
   it('resets the level when monitoring is left', () => {
     let { state } = run(initialState(persisted(), NOON), slouch(NOON, 3));
     for (let i = 3; i < 11; i++) state = reduceTick(state, tick(NOON + i * 1500, { metrics: null })).state;
