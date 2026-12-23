@@ -123,6 +123,10 @@ describe('baselineMatches', () => {
     expect(baselineMatches({ ...baseline, cameraLabel }, { deviceId: 'new', label: '' })).toBe(false);
   });
 
+  it('does not match two empty camera ids', () => {
+    expect(baselineMatches({ ...baseline, cameraId: '' }, { deviceId: '', label: 'USB Cam' })).toBe(false);
+  });
+
   it('does not match a different id and label', () => {
     expect(baselineMatches(baseline, { deviceId: 'new', label: 'USB Cam' })).toBe(false);
   });
