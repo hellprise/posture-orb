@@ -56,6 +56,7 @@ Waits for the Windows log (W1): how the popover hides on Windows, the frame sour
 - [ ] Quit: `authority.flush()`, `engine.stop()`.
 - [ ] Per-window capabilities; add `form-action 'none'` and `base-uri 'self'` to the CSP. A network-loaded worker would
       have neither CSP nor guard: keep inference on the main thread or guard the worker too.
+- [ ] A test that `tauri.conf.json` has a CSP and that it names no remote host.
 - [ ] Remove the spike before any real build (its log grows without limit and records head-pose data).
 
 **Check on real machines**
