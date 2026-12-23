@@ -1,4 +1,5 @@
-import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
+import type { FaceLandmarker } from "@mediapipe/tasks-vision";
+import { installLocalOnlyNetwork } from "../../net/localOnly";
 
 export type Delegate = "GPU" | "CPU";
 
@@ -23,6 +24,9 @@ const WASM_PATH = "/mediapipe/wasm";
 const MODEL_PATH = "/mediapipe/face_landmarker.task";
 
 async function create(delegate: Delegate): Promise<FaceLandmarker> {
+  // MediaPipe posts usage metrics to Google. The guard goes in first, so it is imported only here.
+  installLocalOnlyNetwork();
+  const { FaceLandmarker, FilesetResolver } = await import("@mediapipe/tasks-vision");
   const fileset = await FilesetResolver.forVisionTasks(WASM_PATH);
   return FaceLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetPath: MODEL_PATH, delegate },

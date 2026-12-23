@@ -254,14 +254,14 @@ describe('camera lifecycle', () => {
 });
 
 describe('which camera is asked for', () => {
-  it('uses the chosen camera with the baseline label when the ids agree', async () => {
-    const t = await setup({ settings: { cameraId: 'cam-1' } });
+  it('uses the chosen camera with its own label', async () => {
+    const t = await setup({ settings: { cameraId: 'cam-1', cameraLabel: 'FaceTime HD' } });
     expect(t.src.wants[0]).toEqual({ cameraId: 'cam-1', label: 'FaceTime HD' });
   });
 
-  it('asks for a chosen camera without a label when the baseline is from another one', async () => {
-    const t = await setup({ settings: { cameraId: 'cam-9' } });
-    expect(t.src.wants[0]).toEqual({ cameraId: 'cam-9', label: null });
+  it('never lends the baseline label to a chosen camera that has none', async () => {
+    const t = await setup({ settings: { cameraId: 'cam-1' } });
+    expect(t.src.wants[0]).toEqual({ cameraId: 'cam-1', label: null });
   });
 
   it('asks for the default without a baseline', async () => {
@@ -288,6 +288,57 @@ describe('which camera is asked for', () => {
     await settle();
     expect(t.src.wants.map((w) => w.cameraId)).toEqual(['cam-1', 'cam-9']);
     expect(t.src.isOpen).toBe(true);
+  });
+});
+
+describe('a chosen camera whose id changes between launches', () => {
+  it('stays recognised through launch, recalibration and pause', async () => {
+    const t = await setup({
+      start: false,
+      settings: { cameraId: 'brio-old', cameraLabel: 'Brio' },
+      baseline: { ...BASELINE, cameraId: 'brio-old', cameraLabel: 'Brio' },
+    });
+    const ids = ['facetime', 'brio-new'];
+    t.src.devices = {
+      open: async (id = 'facetime') => {
+        if (!ids.includes(id)) throw Object.assign(new Error(), { name: 'OverconstrainedError' });
+        return { deviceId: id, label: id === 'facetime' ? 'FaceTime' : 'Brio' };
+      },
+      list: async () => [{ deviceId: 'facetime', label: 'FaceTime' }, { deviceId: 'brio-new', label: 'Brio' }],
+      close: () => {},
+    };
+    // The fake's grab works once the chain has opened something.
+    t.engine.start();
+    await settle();
+    expect(t.authority.mode()).toBe('monitoring');
+
+    t.engine.enterCalibrate();
+    for (let i = 0; i < 31; i++) await t.frame();
+    expect(t.engine.ui().calibration.phase).toBe('saved');
+    t.engine.leave();
+    await settle();
+    expect(t.authority.mode()).toBe('monitoring');
+
+    t.authority.togglePause();
+    t.authority.togglePause();
+    await settle();
+    expect(t.authority.getState().camera).toEqual({ deviceId: 'brio-new', label: 'Brio' });
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
+describe('a pause over an unplugged camera', () => {
+  it('stays paused through the replug and monitors at once on resume', async () => {
+    const t = await setup();
+    t.src.lose();
+    t.authority.togglePause();
+    expect(t.authority.mode()).toBe('paused');
+    await t.deviceChange();
+    await t.tick(RETRY_CAMERA_TICKS * 2);
+    expect(t.authority.mode()).toBe('paused');
+    t.authority.togglePause();
+    await settle();
+    expect(t.authority.mode()).toBe('monitoring');
   });
 });
 
@@ -479,7 +530,12 @@ describe('stretch', () => {
 describe('freshness', () => {
   it('turns stale after 3 grabs without a new picture', () => {
     const fresh = createFreshness();
-    expect([1, 1, 1, 1, 1, 2].map(fresh)).toEqual([true, true, true, false, false, true]);
+    expect([0, 1, 1, 1, 1, 1, 2].map(fresh)).toEqual([false, true, true, true, false, false, true]);
+  });
+
+  it('never calls a picture fresh that has not moved since the open', () => {
+    const fresh = createFreshness();
+    expect([5, 5, 5, 5].map(fresh)).toEqual([false, false, false, false]);
   });
 });
 
@@ -741,6 +797,67 @@ describe('probe rate', () => {
     await t.tick(Math.ceil(PROBE_INTERVAL_MS / 1500));
     expect(t.src.wants).toHaveLength(3);
     expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
+describe('devicechange while the camera cannot be opened', () => {
+  it('opens a bounded number of times when every failure raises devicechange', async () => {
+    const t = await setup({ start: false });
+    t.src.error = new CameraError('missing');
+    const open = t.src.source.open;
+    t.src.source.open = async (...args) => {
+      if (t.src.wants.length < 500) t.devices.fire();
+      return open(...args);
+    };
+    t.engine.start();
+    for (let i = 0; i < 20; i++) await settle();
+    expect(t.src.wants.length).toBeLessThanOrEqual(3);
+  });
+
+  it('keeps a change from inside the window for a later tick', async () => {
+    const t = await setup();
+    t.src.lose();
+    t.src.error = new CameraError('missing');
+    await t.deviceChange();
+    t.src.error = null;
+    await t.deviceChange();
+    expect(t.authority.mode()).toBe('no-camera');
+    await t.tick(Math.ceil(PROBE_INTERVAL_MS / 1500));
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+
+  it('recovers when the clock was set back after a probe', async () => {
+    const t = await setup({ device: OTHER });
+    await t.deviceChange();
+    t.clock.now -= 3_600_000;
+    t.src.device = CAM;
+    await t.deviceChange();
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
+describe('inference during calibration', () => {
+  it('runs only while capturing', async () => {
+    const t = await setup({ start: false, hold: true });
+    let grabs = 0;
+    const grab = t.src.source.grab;
+    t.src.source.grab = () => {
+      grabs += 1;
+      return grab();
+    };
+    t.engine.start();
+    t.engine.enterCalibrate();
+    await t.frame();
+    expect(grabs).toBe(0);
+    t.src.release();
+    await settle();
+    await t.frame();
+    expect(grabs).toBe(1);
+    for (let i = 0; i < 30; i++) await t.frame();
+    expect(t.engine.ui().calibration.phase).toBe('saved');
+    const saved = grabs;
+    for (let i = 0; i < 20; i++) await t.frame();
+    expect(grabs).toBe(saved);
   });
 });
 

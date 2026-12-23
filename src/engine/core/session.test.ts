@@ -82,3 +82,15 @@ describe('cameraWanted', () => {
     no.forEach((m) => expect(cameraWanted(m)).toBe(false));
   });
 });
+
+describe('deriveMode with a pause', () => {
+  const paused = { ...INITIAL_SESSION, hasBaseline: true, pausedUntil: 100 };
+  it.each(['denied', 'missing'] as const)('says paused over a %s camera and over a missing baseline', (camera) => {
+    expect(deriveMode({ ...paused, camera }, 0)).toBe('paused');
+    expect(deriveMode({ ...paused, camera, hasBaseline: false }, 0)).toBe('paused');
+  });
+  it('lets the camera speak once the pause is over or a view is open', () => {
+    expect(deriveMode({ ...paused, camera: 'missing' }, 100)).toBe('no-camera');
+    expect(deriveMode({ ...paused, camera: 'missing', activity: 'stretching' }, 0)).toBe('no-camera');
+  });
+});

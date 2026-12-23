@@ -75,4 +75,21 @@ describe('chime', () => {
     await settle();
     expect(oscillators).toHaveLength(1);
   });
+
+  it('still suspends after a chime that could not be scheduled', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const c = await chime();
+    c.play('mild');
+    vi.spyOn(FakeAudioContext.prototype, 'createOscillator').mockImplementationOnce(() => {
+      throw new Error('no oscillator');
+    });
+    resumed();
+    await settle();
+    expect(console.warn).toHaveBeenCalled();
+    c.play('mild');
+    resumed();
+    await settle();
+    oscillators[0].onended?.();
+    expect(suspend).toHaveBeenCalled();
+  });
 });

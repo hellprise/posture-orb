@@ -67,11 +67,14 @@ export function reduceSession(s: SessionState, e: SessionEvent): SessionState {
 }
 
 export function deriveMode(s: SessionState, now: number): Mode {
+  const paused = s.pausedUntil !== null && s.pausedUntil > now;
+  // With no view open a pause says the most: nobody expects a camera or an alert during it.
+  if (paused && s.activity === 'idle') return 'paused';
   if (s.camera !== 'ok') return 'no-camera';
   if (s.activity === 'calibrating') return 'calibrating';
   if (!s.hasBaseline) return 'needs-calibration';
   if (s.activity === 'stretching') return 'stretching';
-  if (s.pausedUntil !== null && s.pausedUntil > now) return 'paused';
+  if (paused) return 'paused';
   if (s.autoPause && (s.micBusy || (s.micFreeAt !== null && now - s.micFreeAt < CALL_RESUME_MS))) {
     return 'call';
   }

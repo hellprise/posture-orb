@@ -8,14 +8,15 @@ import { createLandmarker, detectFrame } from './landmarker';
 
 /** A `<video>` fed by getUserMedia, read by one FaceLandmarker until it throws. */
 export function createVideoFrameSource(): FrameSource {
-  const detector = createDetector(async () => (await createLandmarker('GPU')).landmarker);
+  const detector = createDetector(async (prefer) => (await createLandmarker(prefer)).landmarker);
   let camera: CameraHandle | null = null;
   let isFresh = createFreshness();
   const lost = new Set<() => void>();
 
   const close = () => {
-    if (camera) closeCamera(camera);
-    camera = null;
+    const held = camera;
+    camera = null; // first, so that the pause this raises is not undone
+    if (held) closeCamera(held);
   };
 
   return {
@@ -37,6 +38,10 @@ export function createVideoFrameSource(): FrameSource {
         }
         camera = handle;
         isFresh = createFreshness();
+        // A video is paused when it leaves the DOM (the preview does), and a paused one gives no new pictures.
+        handle.video.addEventListener('pause', () => {
+          if (camera === handle) handle.video.play().catch((e: unknown) => console.warn('could not resume the video', e));
+        });
         const track = handle.stream.getVideoTracks()[0];
         track.addEventListener('ended', () => {
           if (camera === handle) for (const cb of [...lost]) cb();

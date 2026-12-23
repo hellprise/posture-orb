@@ -26,6 +26,7 @@ const BASE: PopoverState = {
     { deviceId: 'studio', label: 'Studio Display Camera' },
     { deviceId: 'brio', label: 'Logitech Brio' },
   ],
+  activeCamera: null,
   launchAtLogin: false,
   calibration: { phase: 'saved', secondsLeft: 0 },
   stretch: null,

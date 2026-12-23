@@ -44,6 +44,16 @@ describe('Notch', () => {
     expect(html).toContain('animation-duration:2s;animation-delay:-0.3s');
   });
 
+  it('keeps the bars still while upright', () => {
+    const html = render('monitoring', 'good');
+    expect(html).not.toContain('animate-bars');
+    expect(html).not.toContain('animation');
+  });
+
+  it('draws in a box with room for the glow', () => {
+    expect(render('monitoring', 'severe')).toContain('h-[90px] w-[460px]');
+  });
+
   it.each(OTHER_MODES)('shows only the pill text in mode %s', (mode) => {
     const html = render(mode, 'severe');
     expect(html).toContain('width:250px;height:34px');

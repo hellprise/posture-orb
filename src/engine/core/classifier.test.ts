@@ -79,10 +79,25 @@ describe('stepTracker', () => {
   it('resets the streak on interruption', () => {
     expect(run(initTracker(0), ['mild', 'mild', 'good', 'mild']).level).toBe('good');
   });
-  it('restarts the streak when raw changes', () => {
+  it('counts every worse reading and takes the mildest of them', () => {
     const t = initTracker(0);
-    expect(run(t, ['mild', 'severe', 'severe']).level).toBe('good');
-    expect(run(t, ['mild', 'severe', 'severe', 'severe']).level).toBe('severe');
+    expect(run(t, ['mild', 'severe']).level).toBe('good');
+    expect(run(t, ['mild', 'severe', 'mild']).level).toBe('mild');
+    expect(run(t, ['severe', 'mild', 'severe']).level).toBe('mild');
+    expect(run(t, ['mild', 'severe', 'severe']).level).toBe('mild');
+    expect(run(t, ['mild', 'severe', 'severe', 'severe', 'severe', 'severe']).level).toBe('severe');
+  });
+  it('counts every better reading and takes the worst of them', () => {
+    const sev = run(initTracker(0), ['severe', 'severe', 'severe']);
+    expect(run(sev, ['good', 'mild']).level).toBe('mild');
+    expect(run(sev, ['mild', 'good']).level).toBe('mild');
+    expect(run(sev, ['good', 'good']).level).toBe('good');
+  });
+  it('starts over when the readings turn the other way', () => {
+    const mild = run(initTracker(0), ['mild', 'mild', 'mild']);
+    expect(run(mild, ['severe', 'severe', 'good']).level).toBe('mild');
+    expect(run(mild, ['severe', 'severe', 'good', 'severe']).level).toBe('mild');
+    expect(run(mild, ['good', 'severe', 'good']).level).toBe('mild');
   });
   it('improves from severe to mild after 2 ticks', () => {
     const sev = run(initTracker(0), ['severe', 'severe', 'severe']);

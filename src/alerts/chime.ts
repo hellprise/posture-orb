@@ -42,17 +42,18 @@ export function createChime(): { play(level: 'mild' | 'severe'): void } {
         const ac = (context ??= new AudioContext());
         const requested = Date.now();
         pending++;
+        const settled = () => {
+          pending--;
+        };
         ac.resume()
+          // Counted once, before anything here can throw.
+          .finally(settled)
           .then(() => {
-            pending--;
             // A context that was blocked for long would ring for a posture that is over.
             if (Date.now() - requested > MAX_DELAY_MS) rest(ac);
             else ring(ac, level);
           })
-          .catch((e: unknown) => {
-            pending--;
-            fail(e);
-          });
+          .catch(fail);
       } catch (e) {
         fail(e);
       }

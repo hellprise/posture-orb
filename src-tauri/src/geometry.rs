@@ -24,8 +24,8 @@ const MARGIN: f64 = 24.0;
 const STRIP_W: f64 = 92.0;
 const STRIP_Y: f64 = 82.0;
 const STRIP_H: f64 = 36.0;
-const NOTCH_W: f64 = 380.0;
-const NOTCH_H: f64 = 50.0;
+const NOTCH_W: f64 = 460.0;
+const NOTCH_H: f64 = 90.0;
 
 impl Corner {
     pub fn parse(s: &str) -> Option<Corner> {
@@ -196,6 +196,23 @@ mod tests {
     }
 
     #[test]
+    fn origin_rounds_the_sum_not_the_terms() {
+        // At 1.255: 0.3 + 75.3 - 125.5 = -49.9 on both axes; rounding term by term gives -51.
+        assert_eq!(
+            orb_window_origin(rect(0.3, 0.3, 1440.0, 875.0), 1.255, Corner::Tl),
+            (-50, -50)
+        );
+    }
+
+    #[test]
+    fn origin_bottom_right_of_a_scaled_monitor_to_the_left() {
+        assert_eq!(
+            orb_window_origin(rect(-1920.0, -200.0, 1920.0, 1080.0), 1.5, Corner::Br),
+            (-390, 640)
+        );
+    }
+
+    #[test]
     fn hit_circle() {
         assert!(hit_orb((100.0, 100.0), Corner::Tl, false));
         assert!(hit_orb((100.0, 64.1), Corner::Tl, false));
@@ -240,11 +257,11 @@ mod tests {
     fn notch_is_centred_at_the_top() {
         assert_eq!(
             notch_frame(rect(0.0, 0.0, 1440.0, 900.0)),
-            rect(530.0, 0.0, 380.0, 50.0)
+            rect(490.0, 0.0, 460.0, 90.0)
         );
         assert_eq!(
             notch_frame(rect(-1920.0, -200.0, 1920.0, 1080.0)),
-            rect(-1150.0, -200.0, 380.0, 50.0)
+            rect(-1190.0, -200.0, 460.0, 90.0)
         );
     }
 

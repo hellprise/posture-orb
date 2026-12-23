@@ -23,6 +23,8 @@ export interface PopoverState {
   snapshot: Snapshot;
   platform: 'macos' | 'windows';
   cameras: { deviceId: string; label: string }[];
+  /** The camera in use. */
+  activeCamera: { deviceId: string; label: string } | null;
   launchAtLogin: boolean;
   calibration: CalibrationUi;
   stretch: StretchUi | null;
