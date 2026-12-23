@@ -1,9 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { orbLayout, type Command, type Snapshot } from '../../contracts';
-import { frameInterval, orbStateFor, startLoop } from './loop';
+import { motion, orbStateFor, startLoop } from './loop';
 import { createOrbState, drawOrb, ORB_CANVAS, type OrbAnim, type OrbParams } from './renderers';
-
-const REDUCED_INTERVAL_MS = 100;
 
 const BUTTON =
   'flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-strong bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
@@ -82,19 +80,26 @@ export function Orb({ snapshot, hovered, onCommand }: { snapshot: Snapshot; hove
     if (!ctx) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+    const currentMotion = () => {
+      const { mode, level, settings } = latest.current;
+      return motion({
+        mode,
+        level,
+        changedMsAgo: performance.now() - changedAt.current,
+        vibration: settings.vibration,
+        reducedMotion: reduced.matches,
+      });
+    };
+
     return startLoop({
-      interval: () => {
-        const { mode, level } = latest.current;
-        if (reduced.matches) return REDUCED_INTERVAL_MS;
-        return frameInterval({ mode, level, changedMsAgo: performance.now() - changedAt.current });
-      },
+      interval: () => currentMotion().interval,
       draw: (dt, T) => {
         const { mode, level, settings } = latest.current;
         const params: OrbParams = {
           state: orbStateFor(mode, level),
           look: settings.orbLook,
           glow: settings.glow,
-          vib: settings.vibration && !reduced.matches,
+          vib: currentMotion().vib,
           dpr: window.devicePixelRatio || 1,
         };
         anim.current ??= createOrbState(params);

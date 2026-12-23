@@ -18,6 +18,15 @@ export function frameInterval({ mode, level, changedMsAgo }: { mode: Mode; level
     : SLOW_MS;
 }
 
+/** How often the orb is drawn and whether it may vibrate. Reduced motion overrides the budget and the setting. */
+export function motion({
+  reducedMotion,
+  vibration,
+  ...frame
+}: Parameters<typeof frameInterval>[0] & { reducedMotion: boolean; vibration: boolean }): { interval: number; vib: boolean } {
+  return reducedMotion ? { interval: SLOW_MS, vib: false } : { interval: frameInterval(frame), vib: vibration };
+}
+
 interface LoopEnv {
   requestFrame(callback: (now: number) => void): number;
   cancelFrame(id: number): void;

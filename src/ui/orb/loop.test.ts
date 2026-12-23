@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Level, Mode } from '../../engine/core/types';
-import { frameInterval, orbStateFor, startLoop } from './loop';
+import { frameInterval, motion, orbStateFor, startLoop } from './loop';
 
 describe('frameInterval', () => {
   it.each<[Mode, Level, number, number]>([
@@ -15,6 +15,19 @@ describe('frameInterval', () => {
     ['away', 'mild', 60_000, 100],
   ])('%s / %s, changed %s ms ago → %s ms', (mode, level, changedMsAgo, ms) => {
     expect(frameInterval({ mode, level, changedMsAgo })).toBe(ms);
+  });
+});
+
+describe('motion', () => {
+  const SEVERE = { mode: 'monitoring', level: 'severe', changedMsAgo: 0, vibration: true } as const;
+
+  it('slows to 100 ms and never vibrates under reduced motion', () => {
+    expect(motion({ ...SEVERE, reducedMotion: true })).toEqual({ interval: 100, vib: false });
+  });
+
+  it.each([true, false])('otherwise follows the frame budget and the vibration setting (%s)', (vibration) => {
+    expect(motion({ ...SEVERE, vibration, reducedMotion: false })).toEqual({ interval: 33, vib: vibration });
+    expect(motion({ ...SEVERE, level: 'good', changedMsAgo: 5000, vibration, reducedMotion: false }).interval).toBe(100);
   });
 });
 
