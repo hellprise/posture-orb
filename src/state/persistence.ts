@@ -20,7 +20,8 @@ export interface KeyValue {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const isSeconds = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 3600;
+// Two hours' worth: the same local hour runs twice when the clocks go back.
+const isSeconds = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 7200;
 
 const HOUR_KEY = /^(1?[0-9]|2[0-3])$/;
 

@@ -64,7 +64,7 @@ describe('loadPersisted', () => {
   it('drops impossible hours, seconds and future days', async () => {
     const ok = { u: 3600, s: 0 };
     const db = {
-      '2026-12-23': { '0': ok, '23': ok, '24': ok, '07': ok, '-1': ok, x: ok, '5': { u: 3601, s: 0 },
+      '2026-12-23': { '0': ok, '23': ok, '24': ok, '07': ok, '-1': ok, x: ok, '5': { u: 7201, s: 0 },
         '6': { u: 0, s: -1 }, '7': { u: Infinity, s: 0 } },
       '2026-12-24': { '1': ok },
       '2026-12-25': { '1': ok },
@@ -72,6 +72,12 @@ describe('loadPersisted', () => {
     };
     const p = await loadPersisted(fakeKv().kv, fakeKv({ db }).kv, NOON);
     expect(p.stats).toEqual({ '2026-12-23': { '0': ok, '23': ok }, '2026-12-24': { '1': ok } });
+  });
+
+  it('keeps an hour that was lived twice when the clocks went back', async () => {
+    const db = { '2026-12-23': { '2': { u: 7200, s: 3601 } } };
+    const p = await loadPersisted(fakeKv().kv, fakeKv({ db }).kv, NOON);
+    expect(p.stats).toEqual(db);
   });
 
   it('uses defaults when get rejects', async () => {

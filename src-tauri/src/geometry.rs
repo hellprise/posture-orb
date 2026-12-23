@@ -196,6 +196,23 @@ mod tests {
     }
 
     #[test]
+    fn origin_rounds_the_sum_not_the_terms() {
+        // At 1.255: 0.3 + 75.3 - 125.5 = -49.9 on both axes; rounding term by term gives -51.
+        assert_eq!(
+            orb_window_origin(rect(0.3, 0.3, 1440.0, 875.0), 1.255, Corner::Tl),
+            (-50, -50)
+        );
+    }
+
+    #[test]
+    fn origin_bottom_right_of_a_scaled_monitor_to_the_left() {
+        assert_eq!(
+            orb_window_origin(rect(-1920.0, -200.0, 1920.0, 1080.0), 1.5, Corner::Br),
+            (-390, 640)
+        );
+    }
+
+    #[test]
     fn hit_circle() {
         assert!(hit_orb((100.0, 100.0), Corner::Tl, false));
         assert!(hit_orb((100.0, 64.1), Corner::Tl, false));

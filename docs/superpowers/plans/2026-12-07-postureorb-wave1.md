@@ -69,7 +69,7 @@ export interface PoseConvention { layout: 'row-major' | 'column-major'; pitchSig
 
 ```bash
 cd "$TMPDIR" && rm -rf postureorb-scaffold && pnpm create tauri-app postureorb-scaffold --template react-ts --manager pnpm --identifier com.postureorb.desktop --yes
-rsync -a --exclude .gitignore "$TMPDIR/postureorb-scaffold/" /Users/maksimleoha/web/my/posture-orb/
+rsync -a --exclude .gitignore "$TMPDIR/postureorb-scaffold/" <repo>/
 ```
 
 Merge the template's `.gitignore` lines into ours; add `public/mediapipe/`. Then `pnpm install`.
