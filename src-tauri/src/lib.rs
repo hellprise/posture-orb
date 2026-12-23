@@ -1,3 +1,5 @@
+#[allow(dead_code)] // used from Wave 2b
+mod geometry;
 mod power;
 mod spike;
 mod webkit;
