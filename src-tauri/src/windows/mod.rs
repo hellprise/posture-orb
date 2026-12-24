@@ -4,6 +4,8 @@
 pub mod macos;
 pub mod overlays;
 pub mod popover;
+#[cfg(windows)]
+mod win32;
 
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{
@@ -71,10 +73,13 @@ pub fn work_area(monitor: &Monitor) -> Rect {
     }
 }
 
-/// The primary monitor, when there is one.
+/// The primary monitor, when there is one. Without a display tao reports one of size zero.
 pub fn primary(app: &AppHandle) -> Option<DisplaySignature> {
     let monitor = app.primary_monitor().ok().flatten()?;
     let (screen, scale) = bounds(&monitor);
+    if screen.w == 0.0 || screen.h == 0.0 {
+        return None;
+    }
     Some(display_signature(screen, work_area(&monitor), scale))
 }
 

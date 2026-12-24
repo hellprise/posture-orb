@@ -17,6 +17,8 @@ use crate::{applog, geometry};
 
 /// Orb and blur float over ordinary windows.
 pub const FLOATING_LEVEL: NSWindowLevel = NSFloatingWindowLevel;
+/// The popover stays above them, and below the permission prompts at level 8.
+const POPOVER_LEVEL: NSWindowLevel = NSFloatingWindowLevel + 1;
 /// The notch window covers the menu bar and its items.
 pub const NOTCH_LEVEL: NSWindowLevel = NSMainMenuWindowLevel + 3;
 
@@ -47,6 +49,10 @@ pub fn set_collection_behavior(win: &WebviewWindow) {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
     });
+}
+
+pub fn set_popover_level(win: &WebviewWindow) {
+    with_ns_window(win, |window| window.setLevel(POPOVER_LEVEL));
 }
 
 /// Invisible and click-through but ordered in, so that the page stays `visible` to WebKit.
@@ -128,6 +134,12 @@ pub fn remember_frontmost() {
     if front != NSRunningApplication::currentApplication() {
         PREVIOUS.set(Some(front));
     }
+}
+
+/// For a popover that closes because the focus went elsewhere: activating the remembered
+/// application would take the focus from the one just clicked.
+pub fn forget_focus() {
+    PREVIOUS.take();
 }
 
 /// Activates the remembered application if ours is still active; a click elsewhere has already

@@ -52,19 +52,55 @@ pub fn start(app: AppHandle) {
     });
 }
 
-/// Keeps `display`; true when it differs from the last one. Without a monitor nothing is
-/// remembered, so the next check looks again.
 fn remember(display: Option<DisplaySignature>) -> bool {
-    let Some(display) = display else { return false };
-    let mut last = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-    last.replace(display) != Some(display)
+    remember_in(
+        &mut DISPLAY.lock().unwrap_or_else(|e| e.into_inner()),
+        display,
+    )
+}
+
+/// Keeps `display` in `last`; true when there is one that differs. No display clears `last`, so
+/// that the same monitor coming back counts as a change.
+fn remember_in(last: &mut Option<DisplaySignature>, display: Option<DisplaySignature>) -> bool {
+    let changed = display.is_some() && *last != display;
+    *last = display;
+    changed
 }
 
 fn check_display(app: &AppHandle) {
-    if remember(windows::primary(app)) {
-        overlays::place(app);
+    let changed = remember(windows::primary(app));
+    // Every time: a window can have missed a move, and placing one that is in place shows nothing.
+    overlays::place(app);
+    overlays::retry(app);
+    if changed {
         popover::place(app);
         let result = app.emit("display://changed", ());
         applog::report(app, "display://changed", result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{Rect, display_signature};
+
+    fn display(w: f64) -> Option<DisplaySignature> {
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h: 900.0,
+        };
+        Some(display_signature(screen, screen, 1.0))
+    }
+
+    #[test]
+    fn a_display_counts_as_changed_when_new_different_or_back() {
+        let mut last = None;
+        assert!(remember_in(&mut last, display(1440.0)), "first");
+        assert!(!remember_in(&mut last, display(1440.0)), "same");
+        assert!(remember_in(&mut last, display(1920.0)), "changed");
+        assert!(!remember_in(&mut last, None), "none");
+        assert!(remember_in(&mut last, display(1920.0)), "back");
     }
 }

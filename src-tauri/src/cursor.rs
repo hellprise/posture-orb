@@ -29,6 +29,18 @@ struct State {
     inside: bool,
 }
 
+impl State {
+    /// Takes the orb's new place; true when that hid it, which also ends the hover.
+    fn place(&mut self, orb: Option<Placement>) -> bool {
+        let hidden = self.orb.is_some() && orb.is_none();
+        self.orb = orb;
+        if hidden {
+            self.inside = false;
+        }
+        hidden
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct Hover {
     inside: bool,
@@ -47,16 +59,7 @@ fn state() -> MutexGuard<'static, State> {
 /// Where the orb is now; `None` when it is not shown. Call on the main thread, before hiding
 /// the window: on Windows a change of its flags would show it again.
 pub fn set_orb(app: &AppHandle, orb: Option<Placement>) {
-    let hidden = {
-        let mut s = state();
-        let was_shown = s.orb.is_some();
-        s.orb = orb;
-        let hidden = was_shown && orb.is_none();
-        if hidden {
-            s.inside = false;
-        }
-        hidden
-    };
+    let hidden = state().place(orb);
     SHOWN.notify_all();
     if hidden {
         announce(app, false);
@@ -114,4 +117,35 @@ fn announce(app: &AppHandle, inside: bool) {
     }
     let result = app.emit("orb://hover", Hover { inside });
     applog::report(app, "orb://hover", result);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn orb(x: i32) -> Option<Placement> {
+        Some(Placement {
+            origin: (x, 0),
+            scale: 1.0,
+            corner: Corner::Tl,
+        })
+    }
+
+    #[test]
+    fn hiding_the_orb_ends_the_hover_and_says_so_once() {
+        let mut state = State {
+            orb: None,
+            inside: false,
+        };
+        assert!(!state.place(None), "was not shown");
+        assert!(!state.place(orb(0)), "shown");
+        state.inside = true;
+        assert!(!state.place(orb(10)), "moved");
+        assert!(state.inside, "a move keeps the hover");
+        assert_eq!(state.orb.map(|o| o.origin), Some((10, 0)));
+        assert!(state.place(None), "hidden");
+        assert!(!state.inside);
+        assert!(state.orb.is_none());
+        assert!(!state.place(None), "still hidden");
+    }
 }

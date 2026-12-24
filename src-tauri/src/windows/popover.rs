@@ -80,6 +80,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let win = base_builder(app, POPOVER)
         .inner_size(WIDTH, INITIAL_HEIGHT)
         .shadow(cfg!(target_os = "macos"))
+        // Win+M and Win+D leave windows that cannot be minimized.
+        .minimizable(!cfg!(windows))
+        .maximizable(!cfg!(windows))
         .build()?;
 
     let handle = app.clone();
@@ -102,6 +105,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         super::macos::set_collection_behavior(&win);
+        super::macos::set_popover_level(&win);
         super::macos::conceal(&win);
     }
     apply(app);
@@ -116,7 +120,7 @@ pub fn show(app: &AppHandle) {
 }
 
 pub fn hide(app: &AppHandle) {
-    on_main(app, close);
+    on_main(app, |app| close(app, Focus::Return));
 }
 
 /// Whether the popover is open, by our own flag: a concealed window counts as visible to the OS.
@@ -145,7 +149,7 @@ pub fn toggle(app: &AppHandle, tray: Rect) {
                 state().clicked = Some(tray);
                 open(app);
             }
-            Press::Close => close(app),
+            Press::Close => close(app, Focus::Return),
             Press::Ignore => {}
         }
     });
@@ -170,7 +174,7 @@ pub fn set_pinned(app: &AppHandle, pinned: bool) {
             !pinned && s.open && !s.focused
         };
         if abandoned {
-            close(app);
+            close(app, Focus::Return);
         }
     });
 }
@@ -181,6 +185,19 @@ pub fn place(app: &AppHandle) {
         state().clicked = None;
         apply(app);
     });
+}
+
+/// Windows: puts the open popover back above an overlay that was just shown. Main thread.
+/// On macOS its window level keeps it there.
+pub fn raise(app: &AppHandle) {
+    #[cfg(windows)]
+    if is_open()
+        && let Some(win) = window(app)
+    {
+        super::win32::raise_topmost(&win);
+    }
+    #[cfg(not(windows))]
+    let _ = app;
 }
 
 fn on_main(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
@@ -199,7 +216,12 @@ fn open(app: &AppHandle) {
     apply(app);
     #[cfg(target_os = "macos")]
     super::macos::reveal(&win);
+    // Windows gives a window that was hidden its taskbar button back.
+    let was_hidden = cfg!(windows) && !win.is_visible().unwrap_or(false);
     applog::report(app, "popover show", win.show());
+    if was_hidden {
+        applog::report(app, "popover taskbar", win.set_skip_taskbar(true));
+    }
     applog::report(app, "popover focus", win.set_focus());
     // The webview itself too, so that Tab and Space work before the first click.
     let webview: &Webview = win.as_ref();
@@ -211,8 +233,17 @@ fn open(app: &AppHandle) {
     announce(app, true);
 }
 
+/// Where the focus goes when the popover closes.
+#[derive(Clone, Copy)]
+enum Focus {
+    /// Back to the application that had it before.
+    Return,
+    /// It has gone elsewhere already.
+    Gone,
+}
+
 /// Idempotent. `open` drops first, so the focus loss that concealing causes is not a blur.
-fn close(app: &AppHandle) {
+fn close(app: &AppHandle, focus: Focus) {
     if !std::mem::take(&mut state().open) {
         return;
     }
@@ -220,10 +251,16 @@ fn close(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
         super::macos::conceal(&win);
-        super::macos::return_focus();
+        match focus {
+            Focus::Return => super::macos::return_focus(),
+            Focus::Gone => super::macos::forget_focus(),
+        }
     }
     #[cfg(not(target_os = "macos"))]
-    applog::report(app, "popover hide", win.hide());
+    {
+        let _ = focus;
+        applog::report(app, "popover hide", win.hide());
+    }
     announce(app, false);
 }
 
@@ -235,7 +272,7 @@ fn on_blur(app: &AppHandle) {
         }
         s.hidden_by_blur_at = Some(Instant::now());
     }
-    close(app);
+    close(app, Focus::Gone);
 }
 
 fn announce(app: &AppHandle, visible: bool) {
