@@ -118,6 +118,22 @@ describe('startLogging', () => {
     expect(logLine).toHaveBeenCalledTimes(100);
   });
 
+  it('logs what the content security policy refused, within the limit', () => {
+    const stop = start();
+    const violate = () =>
+      target.dispatchEvent(
+        Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: 'connect-src', blockedURI: 'https://x.test/a' }),
+      );
+    violate();
+    expect(logLine.mock.calls[0]).toEqual(['error', 'csp: connect-src https://x.test/a']);
+    for (let i = 0; i < 30; i++) violate();
+    expect(logLine).toHaveBeenCalledTimes(20);
+    stop();
+    now += 60_000;
+    violate();
+    expect(logLine).toHaveBeenCalledTimes(20);
+  });
+
   it('can be stopped', () => {
     const stop = start();
     stop();
