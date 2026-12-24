@@ -9,6 +9,8 @@ import { createOrbState, drawOrb, type OrbAnim, type OrbParams } from '../ui/orb
 
 const LOOKS: OrbLook[] = ['dots', 'lines', 'liquid', 'wave', 'blob', 'quiet'];
 
+const CAMERA_NOTCH = { width: 185, height: 32 };
+
 /** One look, always at 30 FPS. */
 function Look({ look, snapshot }: { look: OrbLook; snapshot: Snapshot }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -65,6 +67,14 @@ export function OverlayGallery({ snapshot, onCommand }: { snapshot: Snapshot; on
   return (
     <div className="flex flex-col items-center gap-4 font-ui">
       <Notch snapshot={{ ...snapshot, levelSince: since }} now={now} />
+      {/* The same on a screen with a camera notch, drawn as a dashed outline. */}
+      <div className="relative">
+        <Notch snapshot={{ ...snapshot, levelSince: since }} now={now} notch={CAMERA_NOTCH} />
+        <div
+          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 border border-dashed border-line-strong"
+          style={CAMERA_NOTCH}
+        />
+      </div>
       {/* Stands in for the screen. */}
       <div className="relative h-[450px] w-[720px] overflow-hidden rounded-[10px] bg-[#0B0D10]">
         <EdgeVignette snapshot={snapshot} />
