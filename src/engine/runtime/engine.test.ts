@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../../contracts';
 import { createAuthority } from '../../state/authority';
 import type { KeyValue } from '../../state/persistence';
 import type { TickInput } from '../../state/reducer';
+import { CALL_RESUME_MS, cameraWanted, deriveMode } from '../core/session';
 import type { Baseline, HeadMetrics } from '../core/types';
 import { createEngine, PROBE_INTERVAL_MS, RETRY_CAMERA_TICKS, STALE_REOPEN_TICKS } from './engine';
 import {
@@ -992,7 +993,235 @@ describe('a detector that throws', () => {
     await t.tick(RETRY_CAMERA_TICKS * 3);
     expect(t.authority.mode()).toBe('no-camera');
     f.state.broken = false;
-    await t.tick(RETRY_CAMERA_TICKS);
+    await t.tick(RETRY_CAMERA_TICKS + 1); // one more: the reopened camera has to show a fresh picture
     expect(t.authority.mode()).toBe('monitoring');
+  });
+});
+
+/** Seeded, so that a failure can be run again. */
+function random(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('a frozen picture', () => {
+  async function frozen(n = STALE_REOPEN_TICKS * 2) {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = await setup();
+    const dispatched = vi.spyOn(t.authority, 'dispatch');
+    const reported = () => dispatched.mock.calls.filter(([e]) => e.type === 'camera' && e.status === 'missing').length;
+    t.src.fresh = false;
+    await t.tick(n);
+    return { ...t, reported };
+  }
+  const status = (t: { authority: ReturnType<typeof createAuthority> }) => t.authority.getState().session.camera;
+
+  it('is reported after a reopen that brings no picture either, and only once', async () => {
+    const t = await frozen(STALE_REOPEN_TICKS * 2 - 1);
+    expect(t.src.wants).toHaveLength(2);
+    expect(status(t)).toBe('ok');
+    await t.tick();
+    expect(status(t)).toBe('missing');
+    expect(t.authority.mode()).toBe('no-camera');
+    await t.tick(100);
+    expect(t.reported()).toBe(1);
+    expect(t.authority.mode()).toBe('no-camera');
+  });
+
+  it('is reopened every RETRY_CAMERA_TICKS once reported', async () => {
+    const t = await frozen();
+    const opens = t.src.wants.length;
+    await t.tick(RETRY_CAMERA_TICKS * 3);
+    expect(t.src.wants).toHaveLength(opens + 3);
+    expect(t.src.closes).toBe(t.src.wants.length - 1);
+    expect(t.src.isOpen).toBe(true);
+    expect(status(t)).toBe('missing');
+  });
+
+  it('ends with the first fresh picture, and can freeze again', async () => {
+    const t = await frozen();
+    t.src.fresh = true;
+    await t.tick();
+    expect(t.authority.mode()).toBe('monitoring');
+    t.src.fresh = false;
+    await t.tick(STALE_REOPEN_TICKS * 2 - 1);
+    expect(status(t)).toBe('ok');
+    await t.tick();
+    expect(status(t)).toBe('missing');
+  });
+
+  it('never shows for a stall that heals on the first reopen', async () => {
+    const t = await frozen(STALE_REOPEN_TICKS);
+    await t.tick(); // the new stream needs one picture to prove it moves
+    t.src.fresh = true;
+    await t.tick(RETRY_CAMERA_TICKS * 2);
+    expect(t.reported()).toBe(0);
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+
+  it.each(['enterStretch', 'enterCalibrate'] as const)('is not reopened by %s, whose frames end it', async (enter) => {
+    const t = await frozen();
+    const opens = t.src.wants.length;
+    t.engine[enter]();
+    await settle();
+    expect(t.src.wants).toHaveLength(opens);
+    t.src.fresh = true;
+    await t.frame();
+    expect(status(t)).toBe('ok');
+  });
+
+  it('is ended by a background tick while a view grabs nothing', async () => {
+    const t = await frozen();
+    t.engine.enterCalibrate();
+    for (let i = 0; i < 30; i++) await t.frame();
+    expect(t.engine.ui().calibration.phase).toBe('failed');
+    t.src.fresh = true;
+    await t.tick();
+    expect(status(t)).toBe('ok');
+    expect(t.authority.mode()).toBe('calibrating');
+  });
+
+  it('is not reopened by a device change', async () => {
+    const t = await frozen();
+    const opens = t.src.wants.length;
+    t.clock.now += PROBE_INTERVAL_MS;
+    await t.deviceChange();
+    await t.tick(Math.ceil(PROBE_INTERVAL_MS / 1500) + 1);
+    expect(t.src.wants).toHaveLength(opens);
+  });
+
+  it('is forgotten when the camera is closed for a pause', async () => {
+    const t = await frozen();
+    t.authority.togglePause();
+    t.authority.togglePause();
+    await settle();
+    expect(status(t)).toBe('ok');
+  });
+
+  it('is forgotten when the camera is closed for a call', async () => {
+    const t = await frozen();
+    t.authority.dispatch({ type: 'mic', now: t.clock.now, busy: true });
+    expect(t.src.isOpen).toBe(false);
+    t.authority.dispatch({ type: 'mic', now: t.clock.now, busy: false });
+    await t.tick(10);
+    expect(status(t)).toBe('ok');
+  });
+
+  it('is forgotten when the user chooses a camera', async () => {
+    const t = await frozen();
+    t.authority.patchSettings({ cameraId: 'cam-1' });
+    await settle();
+    expect(status(t)).toBe('ok');
+  });
+
+  it('is forgotten on stop', async () => {
+    const t = await frozen();
+    t.engine.stop();
+    t.engine.start();
+    await settle();
+    expect(status(t)).toBe('ok');
+  });
+
+  it('closes once when the camera is lost, and needs a fresh picture after the replug', async () => {
+    const t = await frozen();
+    const closes = t.src.closes;
+    t.src.lose();
+    expect(t.src.closes).toBe(closes + 1);
+    await t.deviceChange();
+    expect(t.src.isOpen).toBe(true);
+    expect(status(t)).toBe('missing');
+    t.src.fresh = true;
+    await t.tick();
+    expect(t.authority.mode()).toBe('monitoring');
+  });
+
+  it('keeps the invariants through any order of events', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (let seed = 1; seed <= 60; seed++) {
+      const next = random(seed);
+      const t = await setup();
+      let gotFresh = false;
+      const grab = t.src.source.grab;
+      t.src.source.grab = () => {
+        const picture = grab();
+        gotFresh ||= picture.fresh;
+        return picture;
+      };
+      const mic = (busy: boolean) => t.authority.dispatch({ type: 'mic', now: t.clock.now, busy });
+      const ticks = async (fresh: boolean, n: number) => {
+        t.src.fresh = fresh;
+        await t.tick(n);
+      };
+      const steps: Record<string, () => unknown> = {
+        fresh: () => ticks(true, 1),
+        frozen: () => ticks(false, 1 + Math.floor(next() * 25)),
+        freshFrame: () => ((t.src.fresh = true), t.frame()),
+        frozenFrame: () => ((t.src.fresh = false), t.frame()),
+        pause: () => t.authority.togglePause(),
+        micBusy: () => mic(true),
+        micFree: () => mic(false),
+        calibrate: () => t.engine.enterCalibrate(),
+        redo: () => t.engine.redoCalibration(),
+        stretch: () => t.engine.enterStretch(),
+        leave: () => t.engine.leave(),
+        deviceChange: () => t.deviceChange(),
+        lose: () => t.src.lose(),
+        failingOpens: () => (t.src.error = t.src.error ? null : new CameraError('missing')),
+        chooseCamera: () =>
+          t.authority.patchSettings({ cameraId: t.authority.getState().settings.cameraId ? null : 'cam-1' }),
+      };
+      const names = Object.keys(steps);
+      const history: string[] = [];
+      const wanted = () =>
+        cameraWanted(deriveMode({ ...t.authority.getState().session, camera: 'ok' }, t.clock.now));
+      const check = () => {
+        const where = `seed ${seed}: ${history.join(' ')}`;
+        if (t.src.isOpen) expect(wanted(), where).toBe(true);
+        if (gotFresh) expect(t.authority.getState().session.camera, where).not.toBe('missing');
+      };
+      for (let i = 0; i < 80; i++) {
+        const name = names[Math.floor(next() * names.length)];
+        history.push(name);
+        gotFresh = false;
+        await steps[name]();
+        await settle();
+        check();
+      }
+      // Only frozen pictures from here on, with nothing in the way of the camera.
+      t.src.error = null;
+      t.engine.leave();
+      if (t.authority.mode() === 'paused') t.authority.togglePause();
+      mic(false);
+      t.src.fresh = false;
+      t.clock.now += CALL_RESUME_MS;
+      await settle();
+      let healthy = 0;
+      let longest = 0;
+      for (let i = 0; i < STALE_REOPEN_TICKS * 6; i++) {
+        await t.tick();
+        healthy = t.authority.mode() === 'no-camera' ? 0 : healthy + 1;
+        longest = Math.max(longest, healthy);
+      }
+      const where = `seed ${seed}: ${history.join(' ')}`;
+      expect(longest, where).toBeLessThanOrEqual(STALE_REOPEN_TICKS * 2 + 1);
+      expect(t.authority.mode(), where).toBe('no-camera');
+      t.engine.stop();
+    }
+  }, 30_000); // every tick waits a turn of the event loop
+});
+
+describe('what the log is told about the camera', () => {
+  it('warns when a stale picture reopens it, and when it is lost', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = await setup();
+    t.src.fresh = false;
+    await t.tick(STALE_REOPEN_TICKS);
+    expect(warn).toHaveBeenCalledTimes(1);
+    t.src.lose();
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 });

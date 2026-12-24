@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::applog;
-use crate::geometry::DisplaySignature;
+use crate::geometry::{DisplaySignature, Rect};
 use crate::windows::{self, overlays, popover};
 
 const TICK: Duration = Duration::from_millis(1500);
@@ -16,6 +16,11 @@ const DISPLAY_CHECK: Duration = Duration::from_secs(5);
 
 /// The primary monitor at the last check.
 static DISPLAY: Mutex<Option<DisplaySignature>> = Mutex::new(None);
+/// All monitors at the last check.
+static MONITORS: Mutex<Vec<Screen>> = Mutex::new(Vec::new());
+
+/// Bounds, work area and scale of one monitor.
+type Screen = (Rect, Rect, f64);
 
 #[derive(Clone, Serialize)]
 struct Tick {
@@ -25,6 +30,7 @@ struct Tick {
 /// Call on the main thread.
 pub fn start(app: AppHandle) {
     remember(windows::primary(&app));
+    remember_screens(screens(&app));
     thread::spawn(move || {
         let now = Instant::now();
         let (mut tick_at, mut check_at) = (now + TICK, now + DISPLAY_CHECK);
@@ -67,13 +73,39 @@ fn remember_in(last: &mut Option<DisplaySignature>, display: Option<DisplaySigna
     changed
 }
 
+fn screens(app: &AppHandle) -> Vec<Screen> {
+    let monitors = app.available_monitors().unwrap_or_default();
+    monitors
+        .iter()
+        .map(|m| {
+            let (bounds, scale) = windows::bounds(m);
+            (bounds, windows::work_area(m), scale)
+        })
+        .collect()
+}
+
+fn remember_screens(now: Vec<Screen>) -> bool {
+    changed_in(&mut MONITORS.lock().unwrap_or_else(|e| e.into_inner()), now)
+}
+
+/// Keeps `now` in `last`; true when the list differs.
+fn changed_in(last: &mut Vec<Screen>, now: Vec<Screen>) -> bool {
+    let changed = *last != now;
+    *last = now;
+    changed
+}
+
 fn check_display(app: &AppHandle) {
     let changed = remember(windows::primary(app));
+    // Any monitor: the popover can be open on a second one.
+    let rearranged = remember_screens(screens(app));
     // Every time: a window can have missed a move, and placing one that is in place shows nothing.
     overlays::place(app);
     overlays::retry(app);
-    if changed {
+    if changed || rearranged {
         popover::place(app);
+    }
+    if changed {
         let result = app.emit("display://changed", ());
         applog::report(app, "display://changed", result);
     }
@@ -92,6 +124,44 @@ mod tests {
             h: 900.0,
         };
         Some(display_signature(screen, screen, 1.0))
+    }
+
+    #[test]
+    fn a_monitor_list_counts_as_changed_when_one_comes_goes_or_moves() {
+        let screen = |x: f64, work_h: f64, scale: f64| {
+            let bounds = Rect {
+                x,
+                y: 0.0,
+                w: 1440.0,
+                h: 900.0,
+            };
+            (
+                bounds,
+                Rect {
+                    h: work_h,
+                    ..bounds
+                },
+                scale,
+            )
+        };
+        let main = screen(0.0, 875.0, 2.0);
+        let mut last = vec![main];
+        assert!(!changed_in(&mut last, vec![main]), "same");
+        let second = screen(1440.0, 900.0, 1.0);
+        assert!(changed_in(&mut last, vec![main, second]), "plugged in");
+        assert!(
+            changed_in(&mut last, vec![main, screen(-1440.0, 900.0, 1.0)]),
+            "moved"
+        );
+        assert!(
+            changed_in(&mut last, vec![main, screen(-1440.0, 860.0, 1.0)]),
+            "work area"
+        );
+        assert!(
+            changed_in(&mut last, vec![main, screen(-1440.0, 860.0, 1.5)]),
+            "scale"
+        );
+        assert!(changed_in(&mut last, vec![main]), "unplugged");
     }
 
     #[test]

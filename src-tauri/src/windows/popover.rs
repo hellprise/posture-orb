@@ -17,6 +17,9 @@ const WIDTH: f64 = 380.0;
 const INITIAL_HEIGHT: f64 = 600.0;
 const GAP: f64 = 8.0;
 const TRAY_CLICK_DEBOUNCE: Duration = Duration::from_millis(300);
+/// By now the page has drawn at its new size.
+#[cfg(target_os = "macos")]
+const SHADOW_REDRAW: Duration = Duration::from_millis(100);
 
 struct State {
     open: bool,
@@ -27,6 +30,8 @@ struct State {
     pressed: Option<Press>,
     hidden_by_blur_at: Option<Instant>,
     height: f64,
+    /// The size last applied, physical px.
+    size: (f64, f64),
     /// From the click that opened it; `None` asks the tray icon.
     clicked: Option<Rect>,
 }
@@ -38,6 +43,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     pressed: None,
     hidden_by_blur_at: None,
     height: INITIAL_HEIGHT,
+    size: (0.0, 0.0),
     clicked: None,
 });
 
@@ -80,6 +86,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let win = base_builder(app, POPOVER)
         .inner_size(WIDTH, INITIAL_HEIGHT)
         .shadow(cfg!(target_os = "macos"))
+        // The first click on an unfocused, pinned popover presses what it hits.
+        .accept_first_mouse(true)
         // Win+M and Win+D leave windows that cannot be minimized.
         .minimizable(!cfg!(windows))
         .maximizable(!cfg!(windows))
@@ -244,8 +252,12 @@ enum Focus {
 
 /// Idempotent. `open` drops first, so the focus loss that concealing causes is not a blur.
 fn close(app: &AppHandle, focus: Focus) {
-    if !std::mem::take(&mut state().open) {
-        return;
+    {
+        let mut s = state();
+        if !std::mem::take(&mut s.open) {
+            return;
+        }
+        s.pinned = false;
     }
     let Some(win) = window(app) else { return };
     #[cfg(target_os = "macos")]
@@ -314,7 +326,27 @@ fn apply(app: &AppHandle) {
 
     windows::set_frame(app, &win, frame, scale);
     #[cfg(target_os = "macos")]
-    super::macos::invalidate_shadow(&win);
+    {
+        super::macos::invalidate_shadow(&win);
+        let size = (frame.w, frame.h);
+        if std::mem::replace(&mut state().size, size) != size {
+            invalidate_shadow_later(app);
+        }
+    }
+}
+
+/// The shadow follows what is drawn, and right after a size change that is still the old page.
+#[cfg(target_os = "macos")]
+fn invalidate_shadow_later(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(SHADOW_REDRAW);
+        on_main(&app, |app| {
+            if let Some(win) = window(app) {
+                super::macos::invalidate_shadow(&win);
+            }
+        });
+    });
 }
 
 #[cfg(test)]

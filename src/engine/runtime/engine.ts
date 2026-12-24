@@ -53,6 +53,12 @@ export function createEngine(d: EngineDeps): Engine {
   let device = { deviceId: '', label: '' };
   let chosenCameraId: string | null = null;
   let staleTicks = 0;
+  /**
+   * Set when a stale picture makes the camera reopen, until a fresh one arrives: a successful open does not show that
+   * the camera works. Meanwhile the camera can be open with the status `missing`.
+   */
+  let unproven = false;
+  let unprovenTicks = 0;
   let retryTicks = 0;
   let deviceChanged = false;
   let probePending = false;
@@ -170,7 +176,7 @@ export function createEngine(d: EngineDeps): Engine {
     staleTicks = 0;
     // The device first: until the status is ok, the mode cannot turn to monitoring on the previous camera's verdict.
     authority.setCamera(opened);
-    authority.dispatch({ type: 'camera', status: 'ok' });
+    if (!unproven) authority.dispatch({ type: 'camera', status: 'ok' });
     if (view === 'calibrate' && calibration.phase === 'opening' && isOpen()) beginCapture();
     reconcile();
     afterOpen();
@@ -206,12 +212,14 @@ export function createEngine(d: EngineDeps): Engine {
     const switched = settings.cameraId !== chosenCameraId;
     if (switched) {
       chosenCameraId = settings.cameraId;
+      unproven = false;
       if (view === 'calibrate') setCalibration(NOT_CALIBRATING);
       if (camera === 'open') close();
     }
     const now = wanted();
     const rose = now && !wasWanted;
     wasWanted = now;
+    if (!now) unproven = false; // whatever is opened next starts afresh
     if (camera === 'open' && !now) close();
     else if (camera === 'closed') {
       // Wanted again (resume, end of a call): open at once, even a camera that was off.
@@ -228,7 +236,8 @@ export function createEngine(d: EngineDeps): Engine {
    */
   function probe(): void {
     if (!probePending) return;
-    if (!stranded() && !off()) {
+    // An open camera that is off has a frozen picture: that is for the stale reopen, not for a probe.
+    if (!stranded() && (!off() || camera === 'open')) {
       probePending = false;
       return;
     }
@@ -244,7 +253,7 @@ export function createEngine(d: EngineDeps): Engine {
       deviceChanged = true;
       return;
     }
-    if (stranded() || (off() && wanted())) {
+    if (stranded() || (camera === 'closed' && off() && wanted())) {
       probePending = true;
       probe();
     }
@@ -252,6 +261,7 @@ export function createEngine(d: EngineDeps): Engine {
 
   function handleLost(): void {
     if (!running || camera !== 'open') return;
+    console.warn('the camera was lost');
     close();
     retryTicks = 0;
     if (view === 'calibrate' && calibration.phase === 'capturing') setCalibration({ phase: 'failed', secondsLeft: 0 });
@@ -261,11 +271,20 @@ export function createEngine(d: EngineDeps): Engine {
   /** A detector that throws counts as a stale picture, so the camera gets reopened. */
   function grab(): { fresh: boolean; metrics: HeadMetrics | null } {
     try {
-      return source.grab();
+      const picture = source.grab();
+      if (picture.fresh) prove();
+      return picture;
     } catch (e) {
       console.warn('could not read the camera', e);
       return { fresh: false, metrics: null };
     }
+  }
+
+  function prove(): void {
+    if (!unproven) return;
+    unproven = false;
+    staleTicks = 0;
+    authority.dispatch({ type: 'camera', status: 'ok' });
   }
 
   function beginCapture(): void {
@@ -346,14 +365,26 @@ export function createEngine(d: EngineDeps): Engine {
       } else retryTicks = 0;
       probe();
 
-      const picture = view === null && camera === 'open' ? grab() : null;
+      // An unproven camera is also read under a view, whose frames may have stopped or not be read at all.
+      const seen = camera === 'open' && (view === null || unproven) ? grab() : null;
+      const picture = view === null ? seen : null;
       if (picture) staleTicks = picture.fresh ? 0 : staleTicks + 1;
+      if (unproven) {
+        unprovenTicks += 1;
+        if (unprovenTicks >= STALE_REOPEN_TICKS && !off()) authority.dispatch({ type: 'camera', status: 'missing' });
+      }
       const sample = { now: d.now(), fresh: picture?.fresh ?? false, metrics: picture?.metrics ?? null };
       const fire = authority.tick(sample);
       if (fire) d.onFire(fire);
       d.onSample?.(sample);
 
-      if (staleTicks >= STALE_REOPEN_TICKS && camera === 'open') {
+      const reopenAfter = unproven && off() ? RETRY_CAMERA_TICKS : STALE_REOPEN_TICKS;
+      if (staleTicks >= reopenAfter && camera === 'open') {
+        console.warn('the camera picture stopped, reopening it');
+        if (!unproven) {
+          unproven = true;
+          unprovenTicks = 0;
+        }
         close();
         open();
       }
@@ -421,6 +452,7 @@ export function createEngine(d: EngineDeps): Engine {
       leave();
       deviceChanged = false;
       probePending = false;
+      unproven = false;
       for (const off of unsubscribe) off();
       unsubscribe = [];
       // An open in flight is closed when it arrives.

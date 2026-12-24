@@ -2,7 +2,11 @@
 import type { HeadMetrics } from '../core/types';
 
 export class CameraError extends Error {
-  constructor(readonly kind: 'denied' | 'missing') {
+  constructor(
+    readonly kind: 'denied' | 'missing',
+    /** What the browser threw. */
+    readonly cause?: unknown,
+  ) {
     super(`camera ${kind}`);
     this.name = 'CameraError';
   }
@@ -52,7 +56,7 @@ export function createFreshness(): (time: number) => boolean {
 export function toCameraError(e: unknown): CameraError {
   if (e instanceof CameraError) return e;
   const name = (e as { name?: unknown } | null | undefined)?.name;
-  return new CameraError(name === 'NotAllowedError' ? 'denied' : 'missing');
+  return new CameraError(name === 'NotAllowedError' ? 'denied' : 'missing', e);
 }
 
 export interface CameraDevices<H extends { deviceId: string }> {

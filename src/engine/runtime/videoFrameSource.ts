@@ -12,6 +12,15 @@ export function createVideoFrameSource(): FrameSource {
   let camera: CameraHandle | null = null;
   let isFresh = createFreshness();
   const lost = new Set<() => void>();
+  /** The last failure logged: a camera that is off is retried for as long as it is off. */
+  let logged = '';
+
+  const logFailure = (e: CameraError) => {
+    const cause = (e.cause ?? e) as { name?: string; message?: string };
+    const line = `could not open the camera: ${cause.name}: ${cause.message}`;
+    if (line !== logged) console.warn(line);
+    logged = line;
+  };
 
   const close = () => {
     const held = camera;
@@ -24,19 +33,18 @@ export function createVideoFrameSource(): FrameSource {
       close();
       try {
         await detector.load().catch((e: unknown) => {
-          console.warn('could not create the FaceLandmarker', e);
-          throw new CameraError('missing');
+          throw new CameraError('missing', e);
         });
         const devices = { open: openCamera, list: listCameras, close: closeCamera };
         const handle = await openWithFallback(want, devices, stillWanted);
         try {
           detector.verify((landmarker) => detectFrame(landmarker, handle.video));
         } catch (e) {
-          console.warn('the new FaceLandmarker does not work either', e);
           closeCamera(handle);
-          throw new CameraError('missing');
+          throw new CameraError('missing', e);
         }
         camera = handle;
+        logged = '';
         isFresh = createFreshness();
         // A video is paused when it leaves the DOM (the preview does), and a paused one gives no new pictures.
         handle.video.addEventListener('pause', () => {
@@ -48,7 +56,10 @@ export function createVideoFrameSource(): FrameSource {
         });
         return { deviceId: handle.deviceId, label: track.label };
       } catch (e) {
-        throw e instanceof CameraUnwanted ? e : toCameraError(e);
+        if (e instanceof CameraUnwanted) throw e;
+        const failure = toCameraError(e);
+        logFailure(failure);
+        throw failure;
       }
     },
     close,

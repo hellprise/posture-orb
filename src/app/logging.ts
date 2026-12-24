@@ -94,13 +94,19 @@ export function startLogging({
   };
   const onRejection = (e: Event) =>
     send('error', () => `unhandled rejection: ${describe((e as Event & { reason?: unknown }).reason)}`);
+  const onViolation = (e: Event) => {
+    const { effectiveDirective, blockedURI } = e as Event & { effectiveDirective?: string; blockedURI?: string };
+    send('error', () => `csp: ${effectiveDirective} ${blockedURI}`);
+  };
   target.addEventListener('error', onError);
   target.addEventListener('unhandledrejection', onRejection);
+  target.addEventListener('securitypolicyviolation', onViolation);
 
   return () => {
     out.warn = warn;
     out.error = error;
     target.removeEventListener('error', onError);
     target.removeEventListener('unhandledrejection', onRejection);
+    target.removeEventListener('securitypolicyviolation', onViolation);
   };
 }
