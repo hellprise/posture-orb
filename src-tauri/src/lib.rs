@@ -1,4 +1,5 @@
 mod applog;
+mod calls;
 mod commands;
 #[allow(dead_code)] // the overlay geometry is used from N2
 mod geometry;
@@ -58,6 +59,7 @@ pub fn run() {
             tray::build(handle)?;
             popover::create(handle)?;
             tick::start(handle.clone());
+            calls::start(handle.clone());
             Ok(())
         })
         .build(tauri::generate_context!())
