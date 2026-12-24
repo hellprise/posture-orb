@@ -26,7 +26,7 @@ tauri-plugin-store = "2.5.1"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-os = "2.4.0"
-tauri-plugin-positioner = { version = "2.4.0", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -39,4 +39,27 @@ strip = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", features = ["NSProcessInfo", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "objc2-core-foundation",
+  "NSApplication",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSScreen",
+  "NSWindow",
+  "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3.2", features = [
+  "objc2-core-foundation",
+  "NSArray",
+  "NSGeometry",
+  "NSProcessInfo",
+  "NSString",
+] }
+objc2-core-audio = { version = "0.3", default-features = false, features = [
+  "std",
+  "AudioHardware",
+] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.6"

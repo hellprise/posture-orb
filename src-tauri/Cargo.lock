@@ -2297,6 +2297,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
+dependencies = [
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-core-data"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2725,6 +2734,8 @@ name = "posture-orb"
 version = "0.1.0"
 dependencies = [
  "objc2",
+ "objc2-app-kit",
+ "objc2-core-audio",
  "objc2-foundation",
  "serde",
  "serde_json",
@@ -2734,8 +2745,9 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-os",
- "tauri-plugin-positioner",
+ "tauri-plugin-single-instance",
  "tauri-plugin-store",
+ "windows-registry",
 ]
 
 [[package]]
@@ -3726,18 +3738,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-positioner"
-version = "2.4.0"
+name = "tauri-plugin-single-instance"
+version = "2.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bcad1d07c6cd206c249976c3dbb57eda7f1fc62a25b25099c74345ab2d2e3ef6"
+checksum = "726b6da0dd5bd1344f84f4108a622c07d01923baacb5c803a605189672c5352f"
 dependencies = [
- "log",
  "serde",
  "serde_json",
- "serde_repr",
  "tauri",
- "tauri-plugin",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]

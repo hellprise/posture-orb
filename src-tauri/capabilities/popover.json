@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "popover",
+  "description": "The popover window hosts the app logic",
+  "windows": ["popover"],
+  "permissions": [
+    "allow-show-popover",
+    "allow-popover-visible",
+    "allow-set-popover-height",
+    "allow-set-popover-pinned",
+    "allow-set-overlay",
+    "allow-set-tray",
+    "allow-open-camera-settings",
+    "allow-quit-app",
+    "allow-log-metrics",
+    "allow-log-line",
+    "core:event:default",
+    "store:default",
+    "notification:default",
+    "autostart:default",
+    "os:default"
+  ]
+}

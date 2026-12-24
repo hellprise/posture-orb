@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlays",
+  "description": "Overlay windows only listen, emit and log",
+  "windows": ["orb", "blur-overlay", "notch"],
+  "permissions": [
+    "allow-log-line",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notch",
+  "description": "The notch window asks for the size of the notch",
+  "windows": ["notch"],
+  "permissions": ["allow-notch-info"]
+}
