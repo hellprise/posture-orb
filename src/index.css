@@ -1,2 +1,14 @@
 @import "tailwindcss";
 @import "./ui/theme.css";
+
+/* Every window is transparent around what it draws, and nothing in it is text to select. */
+html,
+body {
+  background: transparent;
+}
+
+body {
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, type Command, type Settings, type Snapshot } from '../contracts';
+import { DEFAULT_SETTINGS, type Settings, type Snapshot } from '../contracts';
 import type { Baseline, HeadMetrics } from '../engine/core/types';
 import { createAuthority } from './authority';
 import { memoryBus, serveAuthority } from './bus';
@@ -153,7 +153,7 @@ describe('bus', () => {
   it('sends a late mirror a snapshot after its hello, then every change', async () => {
     const { a } = setup();
     const bus = memoryBus();
-    const stop = await serveAuthority(a, bus, () => {});
+    const stop = await serveAuthority(a, bus);
     await settle();
     const mirror = startMirror(bus);
     expect(mirror.store.getState().snapshot).toBeNull();
@@ -174,7 +174,7 @@ describe('bus', () => {
     const bus = memoryBus();
     const seen: Snapshot[] = [];
     await bus.listen<Snapshot>('app://snapshot', (s) => seen.push(s));
-    await serveAuthority(a, bus, () => {});
+    await serveAuthority(a, bus);
     await settle();
     seen.length = 0;
     a.patchSettings({ glow: false });
@@ -184,14 +184,5 @@ describe('bus', () => {
     tick();
     await settle();
     expect(seen).toHaveLength(2);
-  });
-
-  it('passes a command to onCommand', async () => {
-    const { a } = setup();
-    const bus = memoryBus();
-    const got: Command[] = [];
-    await serveAuthority(a, bus, (c) => got.push(c));
-    await bus.emit('app://command', { type: 'togglePause' });
-    expect(got).toEqual([{ type: 'togglePause' }]);
   });
 });

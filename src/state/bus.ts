@@ -1,5 +1,5 @@
 import { emit, listen } from '@tauri-apps/api/event';
-import { EVENTS, type Command } from '../contracts';
+import { EVENTS } from '../contracts';
 import type { Authority } from './authority';
 
 export interface Bus {
@@ -34,8 +34,8 @@ export function memoryBus(): Bus {
   };
 }
 
-/** Broadcasts snapshots (once per microtask) and forwards commands from the other windows. */
-export async function serveAuthority(a: Authority, bus: Bus, onCommand: (c: Command) => void): Promise<() => void> {
+/** Broadcasts snapshots, once per microtask. Commands from the other windows are the host's. */
+export async function serveAuthority(a: Authority, bus: Bus): Promise<() => void> {
   let queued = false;
   let stopped = false;
   const broadcast = () => {
@@ -47,11 +47,7 @@ export async function serveAuthority(a: Authority, bus: Bus, onCommand: (c: Comm
       bus.emit(EVENTS.snapshot, a.snapshot()).catch((e: unknown) => console.warn('snapshot broadcast failed', e));
     });
   };
-  const offs = await Promise.all([
-    bus.listen(EVENTS.hello, broadcast),
-    bus.listen<Command>(EVENTS.command, onCommand),
-  ]);
-  offs.push(a.subscribe(broadcast));
+  const offs = [await bus.listen(EVENTS.hello, broadcast), a.subscribe(broadcast)];
   broadcast(); // for mirrors that said hello before this window was listening
   return () => {
     stopped = true;

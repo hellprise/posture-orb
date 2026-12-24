@@ -30,6 +30,8 @@ const BASE: PopoverState = {
   launchAtLogin: false,
   calibration: { phase: 'saved', secondsLeft: 0 },
   stretch: null,
+  canStretch: true,
+  readout: null,
 };
 
 /** Objects merge key by key; arrays and scalars replace. */

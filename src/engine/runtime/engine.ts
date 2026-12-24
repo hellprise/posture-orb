@@ -1,5 +1,6 @@
 // PURE: no Tauri, React or DOM imports. Every rule of the runtime lives here; the browser parts are injected.
 import type { Authority } from '../../state/authority';
+import type { TickInput } from '../../state/reducer';
 import type { CalibrationUi, StretchUi } from '../../ui/popover/model';
 import { CALIBRATION_MS, summarizeCalibration } from '../core/calibration';
 import { cameraWanted, deriveMode } from '../core/session';
@@ -20,6 +21,8 @@ export interface EngineDeps {
   realtime(cb: () => void): () => void;
   onDeviceChange(cb: () => void): () => void;
   onFire(level: 'mild' | 'severe'): void;
+  /** What a background tick saw, once the authority has it. */
+  onSample?(s: TickInput): void;
 }
 
 export interface Engine {
@@ -29,7 +32,12 @@ export interface Engine {
   redoCalibration(): void;
   enterStretch(): void;
   leave(): void;
-  ui(): { calibration: CalibrationUi; stretch: StretchUi | null };
+  ui(): {
+    calibration: CalibrationUi;
+    stretch: StretchUi | null;
+    /** null unless open. */
+    camera: { deviceId: string; label: string } | null;
+  };
   subscribe(fn: () => void): () => void;
 }
 
@@ -340,8 +348,10 @@ export function createEngine(d: EngineDeps): Engine {
 
       const picture = view === null && camera === 'open' ? grab() : null;
       if (picture) staleTicks = picture.fresh ? 0 : staleTicks + 1;
-      const fire = authority.tick({ now: d.now(), fresh: picture?.fresh ?? false, metrics: picture?.metrics ?? null });
+      const sample = { now: d.now(), fresh: picture?.fresh ?? false, metrics: picture?.metrics ?? null };
+      const fire = authority.tick(sample);
       if (fire) d.onFire(fire);
+      d.onSample?.(sample);
 
       if (staleTicks >= STALE_REOPEN_TICKS && camera === 'open') {
         close();
@@ -426,7 +436,7 @@ export function createEngine(d: EngineDeps): Engine {
     },
     enterStretch: () => enter('stretch'),
     leave,
-    ui: () => ({ calibration, stretch }),
+    ui: () => ({ calibration, stretch, camera: camera === 'open' ? device : null }),
     subscribe(fn) {
       listeners.add(fn);
       return () => {

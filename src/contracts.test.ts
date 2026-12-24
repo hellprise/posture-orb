@@ -5,6 +5,7 @@ import {
   ORB_WINDOW,
   baselineMatches,
   orbLayout,
+  trayStatus,
   parseBaseline,
   parseSettings,
 } from './contracts';
@@ -19,6 +20,7 @@ describe('constants', () => {
     expect(DEFAULT_SETTINGS).toEqual({
       style: 'orb', orbLook: 'quiet', orbCorner: 'tl', glow: true, vibration: true, sound: false,
       autoPause: true, sensitivity: 'balanced', cameraId: null, cameraLabel: null, blurMild: '#F59E0B', blurSevere: '#EF4444',
+      diagnostics: false,
     });
   });
 
@@ -26,8 +28,16 @@ describe('constants', () => {
     expect(EVENTS).toEqual({
       snapshot: 'app://snapshot', hello: 'app://hello', command: 'app://command', engineTick: 'engine://tick',
       orbHover: 'orb://hover', micInUse: 'native://mic-in-use', displayChanged: 'display://changed',
-      trayClick: 'tray://click', popoverVisibility: 'popover://visibility',
+      popoverVisibility: 'popover://visibility',
     });
+  });
+
+  it('shows a level in the tray only while monitoring', () => {
+    expect(trayStatus('monitoring', 'severe')).toBe('severe');
+    expect(trayStatus('monitoring', 'good')).toBe('good');
+    for (const mode of ['paused', 'away', 'call', 'calibrating', 'stretching', 'no-camera', 'needs-calibration'] as const) {
+      expect(trayStatus(mode, 'mild')).toBe('idle');
+    }
   });
 
   it('has the agreed orb window metrics', () => {
@@ -36,6 +46,11 @@ describe('constants', () => {
 });
 
 describe('parseSettings', () => {
+  it('keeps diagnostics off unless it is a boolean true', () => {
+    expect(parseSettings({ diagnostics: true }).diagnostics).toBe(true);
+    expect(parseSettings({ diagnostics: 'yes' }).diagnostics).toBe(false);
+  });
+
   it.each([undefined, null, 'x', []])('returns fresh defaults for %j', (raw) => {
     const parsed = parseSettings(raw);
     expect(parsed).toEqual(DEFAULT_SETTINGS);
@@ -47,6 +62,7 @@ describe('parseSettings', () => {
     const custom = {
       style: 'notch', orbLook: 'liquid', orbCorner: 'bc', glow: false, vibration: false, sound: true,
       autoPause: false, sensitivity: 'strict', cameraId: 'abc', cameraLabel: 'Brio', blurMild: '#00ff00', blurSevere: '#0000FF',
+      diagnostics: true,
     };
     expect(parseSettings(custom)).toEqual(custom);
   });

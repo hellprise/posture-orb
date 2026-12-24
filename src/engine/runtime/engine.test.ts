@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, type Settings } from '../../contracts';
 import { createAuthority } from '../../state/authority';
 import type { KeyValue } from '../../state/persistence';
+import type { TickInput } from '../../state/reducer';
 import type { Baseline, HeadMetrics } from '../core/types';
 import { createEngine, PROBE_INTERVAL_MS, RETRY_CAMERA_TICKS, STALE_REOPEN_TICKS } from './engine';
 import {
@@ -85,6 +86,7 @@ function listeners() {
 }
 
 async function setup(over: { baseline?: Baseline | null; settings?: Partial<Settings>; start?: boolean; hold?: boolean; device?: typeof CAM } = {}) {
+  const samples: TickInput[] = [];
   const clock = { now: NOON };
   const src = fakeSource();
   src.hold = over.hold ?? false;
@@ -112,6 +114,7 @@ async function setup(over: { baseline?: Baseline | null; settings?: Partial<Sett
     realtime: frames.on,
     onDeviceChange: devices.on,
     onFire: (l) => fires.push(l),
+    onSample: (s) => samples.push(s),
   });
   const tick = async (n = 1) => {
     for (let i = 0; i < n; i++) {
@@ -135,11 +138,35 @@ async function setup(over: { baseline?: Baseline | null; settings?: Partial<Sett
     await settle();
   }
   const upright = () => Object.values(authority.getState().stats).flatMap((d) => Object.values(d)).reduce((a, b) => a + b.u + b.s, 0);
-  return { engine, authority, src, clock, tick, frame, deviceChange, fires, frames, ticks, devices, upright };
+  return { engine, authority, src, clock, tick, frame, deviceChange, fires, frames, ticks, devices, upright, samples };
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe('what the host is told', () => {
+  it('names the camera only while it is open', async () => {
+    const t = await setup({ hold: true });
+    expect(t.engine.ui().camera).toBeNull();
+    t.src.release();
+    await settle();
+    expect(t.engine.ui().camera).toEqual(CAM);
+    t.authority.togglePause();
+    expect(t.engine.ui().camera).toBeNull();
+  });
+
+  it('samples background ticks only, after the authority has seen them', async () => {
+    const t = await setup();
+    await t.tick();
+    expect(t.samples).toEqual([{ now: t.clock.now, fresh: true, metrics: UPRIGHT }]);
+    expect(t.authority.getState().lastTickAt).toBe(t.clock.now);
+    t.engine.enterStretch();
+    await t.frame();
+    expect(t.samples).toHaveLength(1);
+    await t.tick();
+    expect(t.samples[1]).toEqual({ now: t.clock.now, fresh: false, metrics: null });
+  });
 });
 
 describe('camera lifecycle', () => {
