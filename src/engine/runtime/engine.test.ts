@@ -20,7 +20,8 @@ const UPRIGHT: HeadMetrics = { pitchDeg: 0, yawDeg: 0, rollDeg: 2, noseY: 0.5, i
 const SLOUCHED: HeadMetrics = { ...UPRIGHT, pitchDeg: 30 };
 const NOON = new Date(2026, 11, 23, 12, 0, 0).getTime();
 
-const settle = () => new Promise((r) => setTimeout(r, 0));
+// Not a timer: the shortest one takes 15 ms on Windows, and some tests wait thousands of turns.
+const settle = () => new Promise((r) => setImmediate(r));
 
 function fakeSource() {
   const lost = new Set<() => void>();
