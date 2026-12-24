@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, EVENTS, type Command, type Settings } from '../contracts';
+import { PAUSE_MS } from '../engine/core/session';
 import type { Baseline, HeadMetrics } from '../engine/core/types';
-import type { Engine } from '../engine/runtime/engine';
+import { createEngine, type Engine } from '../engine/runtime/engine';
+import type { FrameSource } from '../engine/runtime/frameSource';
 import type { Native } from '../native';
 import { createAuthority } from '../state/authority';
 import { memoryBus } from '../state/bus';
 import type { KeyValue } from '../state/persistence';
+import type { TickInput } from '../state/reducer';
 import { startHost, type HostDeps } from './host';
 
 const CAM = { deviceId: 'cam-1', label: 'FaceTime HD' };
@@ -16,6 +19,16 @@ const UPRIGHT: HeadMetrics = { pitchDeg: 0, yawDeg: 0, rollDeg: 0, noseY: 0.5, i
 const NOON = new Date(2026, 11, 23, 12, 0, 0).getTime();
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
 
 /** Every call to Rust and to the engine, in order. */
 type Log = unknown[][];
@@ -66,6 +79,7 @@ function fakeNative(log: Log): Native {
     logMetrics: call('logMetrics'),
     logLine: call('logLine'),
     notchInfo: async () => null,
+    popoverVisible: async () => false,
   };
 }
 
@@ -89,6 +103,7 @@ interface Over {
   platform?: 'macos' | 'windows';
   deps?: Partial<HostDeps>;
   flush?: () => Promise<void>;
+  popoverVisible?: () => Promise<boolean>;
 }
 
 async function setup(over: Over = {}) {
@@ -131,7 +146,7 @@ async function setup(over: Over = {}) {
     authority,
     engine: fake.engine,
     bus,
-    native: fakeNative(log),
+    native: { ...fakeNative(log), ...(over.popoverVisible ? { popoverVisible: over.popoverVisible } : {}) },
     platform: over.platform ?? 'macos',
     preview: () => env.video,
     cameras: {
@@ -210,6 +225,69 @@ describe('state for the view', () => {
     fn.mockClear();
     t.tick();
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('leaves the view on a hide whose show it never heard of', async () => {
+    const t = await setup();
+    await t.command('openCalibrate');
+    t.log.length = 0;
+    await t.show(false);
+    expect(t.host.getState().view).toBe('main');
+    expect(t.names()).toContain('engine.leave');
+    expect(t.calls('setPopoverPinned')).toEqual([[false]]);
+  });
+
+  /** A host asked nothing yet: `answer` settles the question it put to Rust. */
+  async function asked() {
+    const answer = deferred<boolean>();
+    const popoverVisible = vi.fn(() => answer.promise);
+    const t = await setup({ popoverVisible });
+    const fn = vi.fn();
+    t.host.subscribe(fn);
+    const resolve = async (v: boolean) => {
+      answer.resolve(v);
+      await settle();
+    };
+    const reject = async () => {
+      answer.reject(new Error('no such command'));
+      await settle();
+    };
+    return { ...t, fn, resolve, reject, popoverVisible };
+  }
+
+  it('publishes when the popover was shown before it listened', async () => {
+    const t = await asked();
+    expect(t.popoverVisible).toHaveBeenCalledTimes(1);
+    await t.resolve(true);
+    expect(t.fn).toHaveBeenCalledTimes(1);
+    t.tick();
+    expect(t.fn.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it.each(['false', 'rejected'])('stays hidden on an answer that is %s', async (answer) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = await asked();
+    if (answer === 'false') await t.resolve(false);
+    else await t.reject();
+    t.tick();
+    expect(t.fn).not.toHaveBeenCalled();
+  });
+
+  it('lets a hide that came before the answer win', async () => {
+    const t = await asked();
+    await t.show(false);
+    await t.resolve(true);
+    t.tick();
+    expect(t.fn).not.toHaveBeenCalled();
+  });
+
+  it('lets a show that came before the answer win', async () => {
+    const t = await asked();
+    await t.show(true);
+    await t.resolve(false);
+    t.fn.mockClear();
+    t.tick();
+    expect(t.fn).toHaveBeenCalled();
   });
 
   it('stops publishing after unsubscribe and after stop', async () => {
@@ -366,12 +444,14 @@ describe('commands', () => {
     expect(t.authority.getState().session.pausedUntil).not.toBeNull();
   });
 
-  it('keeps a pause when told to pause from a stretch during it', async () => {
+  it('starts a full hour when told to pause from a view, whatever pause was running', async () => {
     const t = await setup();
     t.authority.togglePause();
+    t.clock.now += PAUSE_MS - 60_000;
     t.host.actions.openView('stretch');
     await t.command('togglePause');
-    expect(t.authority.getState().session.pausedUntil).not.toBeNull();
+    expect(t.host.getState().view).toBe('main');
+    expect(t.authority.getState().session.pausedUntil).toBe(t.clock.now + PAUSE_MS);
   });
 
   it('flips the diagnostics setting', async () => {
@@ -391,6 +471,18 @@ describe('commands', () => {
     expect(t.names().filter((n) => ['engine.stop', 'flush', 'quitApp'].includes(n as string))).toEqual([
       'engine.stop', 'flush', 'quitApp',
     ]);
+  });
+
+  it('quits even when the engine cannot be stopped', async () => {
+    const t = await setup();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    t.engine.stop = () => {
+      throw new Error('camera');
+    };
+    t.host.actions.quit();
+    await settle();
+    expect(t.names()).toContain('quitApp');
+    expect(warn).toHaveBeenCalled();
   });
 
   it('gives a hanging flush one second', async () => {
@@ -500,7 +592,38 @@ describe('settings and the system', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     t.env.loginFails = true;
     t.host.actions.setLaunchAtLogin(true);
+    expect(t.host.getState().launchAtLogin).toBe(true);
     await settle();
+    expect(t.host.getState().launchAtLogin).toBe(false);
+  });
+
+  it('does not flicker back after a quick on and off', async () => {
+    let real = false;
+    const changes: (() => void)[] = [];
+    const t = await setup({
+      deps: {
+        autostart: {
+          isEnabled: async () => real,
+          set: (on) =>
+            new Promise<void>((done) => {
+              changes.push(() => {
+                real = on;
+                done();
+              });
+            }),
+        },
+      },
+    });
+    await t.show(true);
+    t.host.actions.setLaunchAtLogin(true);
+    t.host.actions.setLaunchAtLogin(false);
+    const seen: boolean[] = [];
+    t.host.subscribe(() => seen.push(t.host.getState().launchAtLogin));
+    changes[0]();
+    await settle();
+    changes[1]();
+    await settle();
+    expect(seen).not.toContain(true);
     expect(t.host.getState().launchAtLogin).toBe(false);
   });
 
@@ -560,5 +683,115 @@ describe('diagnostics', () => {
     expect(t.host.getState().readout).toBe('no face');
     t.authority.patchSettings({ diagnostics: false });
     expect(t.host.getState().readout).toBeNull();
+  });
+});
+
+/** The real engine and authority behind the host; only the camera and Rust are fakes. */
+async function wired(over: { baseline?: Baseline | null; holdCamera?: boolean } = {}) {
+  const log: Log = [];
+  const clock = { now: NOON };
+  const kv: KeyValue = { get: async () => undefined, set: async () => {}, save: async () => {} };
+  const authority = createAuthority({
+    persisted: {
+      settings: DEFAULT_SETTINGS,
+      baseline: over.baseline === undefined ? BASELINE : over.baseline,
+      pausedUntil: null,
+      stats: {},
+    },
+    app: kv,
+    stats: kv,
+    now: () => clock.now,
+  });
+  const camera = { opens: 0, isOpen: false, arrive: () => {} };
+  const source: FrameSource = {
+    async open() {
+      camera.opens += 1;
+      if (over.holdCamera) await new Promise<void>((r) => (camera.arrive = r));
+      camera.isOpen = true;
+      return CAM;
+    },
+    close: () => void (camera.isOpen = false),
+    grab: () => (camera.isOpen ? { fresh: true, metrics: UPRIGHT } : { fresh: false, metrics: null }),
+    onLost: () => () => {},
+    preview: () => null,
+  };
+  const ticks = new Set<() => void>();
+  const on = (set: Set<() => void>) => (cb: () => void) => {
+    set.add(cb);
+    return () => void set.delete(cb);
+  };
+  let sample: ((t: TickInput) => void) | undefined;
+  const engine = createEngine({
+    source,
+    authority,
+    now: () => clock.now,
+    onTick: on(ticks),
+    realtime: on(new Set()),
+    onDeviceChange: on(new Set()),
+    onFire: () => {},
+    onSample: (t) => sample?.(t),
+  });
+  const bus = memoryBus();
+  const host = await startHost({
+    authority,
+    engine,
+    bus,
+    native: fakeNative(log),
+    platform: 'macos',
+    preview: () => source.preview(),
+    cameras: { list: async () => [CAM], onChange: () => () => {} },
+    autostart: { isEnabled: async () => false, set: async () => {} },
+    chime: () => {},
+    askToastPermission: () => {},
+    now: () => clock.now,
+  });
+  sample = host.sample;
+  engine.start();
+  await settle();
+  const show = async (visible: boolean) => {
+    await bus.emit(EVENTS.popoverVisibility, { visible });
+    await settle();
+  };
+  const tick = async () => {
+    clock.now += 1500;
+    for (const cb of [...ticks]) cb();
+    await settle();
+  };
+  const pins = () => log.filter((c) => c[0] === 'setPopoverPinned').map((c) => c[1]);
+  return { host, authority, camera, clock, show, tick, pins };
+}
+
+describe('with the real engine', () => {
+  it('captures on a first launch, though the engine starts after the host', async () => {
+    const t = await wired({ baseline: null });
+    expect(t.host.getState().view).toBe('calibrate');
+    expect(t.camera.isOpen).toBe(true);
+    expect(t.host.getState().activeCamera).toEqual(CAM);
+    expect(t.host.getState().calibration.phase).toBe('capturing');
+  });
+
+  it('closes a camera that arrives after the popover was hidden', async () => {
+    const t = await wired({ baseline: null, holdCamera: true });
+    await t.show(true);
+    expect(t.camera.opens).toBe(1);
+    await t.show(false);
+    t.camera.arrive();
+    await settle();
+    expect(t.host.getState().view).toBe('main');
+    expect(t.camera.isOpen).toBe(false);
+    expect(t.host.getState().activeCamera).toBeNull();
+  });
+
+  it('returns to main, unpinned once, when the stretch ends', async () => {
+    const t = await wired();
+    await t.show(true);
+    t.host.actions.openView('stretch');
+    t.clock.now += 45_000;
+    await t.tick();
+    await t.tick();
+    expect(t.host.getState().view).toBe('main');
+    expect(t.host.getState().stretch).toBeNull();
+    expect(t.pins()).toEqual([true, false]);
+    expect(t.authority.mode()).toBe('monitoring');
   });
 });

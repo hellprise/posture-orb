@@ -43,6 +43,8 @@ export async function startHost(d: HostDeps): Promise<Host> {
   let preview: HTMLDivElement | null = null;
   let openCamera = '';
   let listing = 0;
+  let loginChange = 0;
+  let visibilityEvents = 0;
   let overlaySent = '';
   let traySent = '';
   let quitting = false;
@@ -155,16 +157,19 @@ export async function startHost(d: HostDeps): Promise<Host> {
     batch(() => {
       if (view === 'main') return authority.togglePause();
       openView('main');
-      // From a view the command always means "pause": a pause that is still running stays.
-      const { pausedUntil } = authority.getState().session;
-      if (pausedUntil === null || pausedUntil <= d.now()) authority.togglePause();
+      // From a view the command always means "pause", for a full hour from now.
+      authority.dispatch({ type: 'pause', now: d.now() });
     });
   }
 
   function quit(): void {
     if (quitting) return;
     quitting = true;
-    engine.stop();
+    try {
+      engine.stop();
+    } catch (e) {
+      console.warn('could not stop the engine', e);
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, QUIT_FLUSH_MS)));
     Promise.race([authority.flush(), late])
@@ -177,6 +182,7 @@ export async function startHost(d: HostDeps): Promise<Host> {
 
   function setLaunchAtLogin(on: boolean): void {
     const before = launchAtLogin;
+    const mine = ++loginChange;
     const show = (value: boolean) => {
       launchAtLogin = value;
       changed();
@@ -186,10 +192,15 @@ export async function startHost(d: HostDeps): Promise<Host> {
       .set(on)
       .catch((e: unknown) => console.warn('could not change launch at login', e))
       .then(() => d.autostart.isEnabled())
-      .then(show, (e: unknown) => {
-        console.warn('could not read launch at login', e);
-        show(before);
-      });
+      .then(
+        (value) => {
+          if (mine === loginChange) show(value);
+        },
+        (e: unknown) => {
+          console.warn('could not read launch at login', e);
+          if (mine === loginChange) show(before);
+        },
+      );
   }
 
   const actions: PopoverActions = {
@@ -223,13 +234,13 @@ export async function startHost(d: HostDeps): Promise<Host> {
   }
 
   function onVisibility(next: boolean): void {
-    if (next === visible) return;
     if (next) {
+      if (visible) return;
       visible = true;
       syncPreview();
       changed();
     } else {
-      // Published while still visible, so that the next show does not start on the old view.
+      // Even when the show was never heard of. Published first, so that the next show does not start on the old view.
       openView('main');
       visible = false;
     }
@@ -270,16 +281,29 @@ export async function startHost(d: HostDeps): Promise<Host> {
     d.cameras.onChange(listCameras),
     ...(await Promise.all([
       d.bus.listen<Command>(EVENTS.command, onCommand),
-      d.bus.listen<{ visible: boolean }>(EVENTS.popoverVisibility, (p) => onVisibility(p.visible)),
+      d.bus.listen<{ visible: boolean }>(EVENTS.popoverVisibility, (p) => {
+        visibilityEvents += 1;
+        onVisibility(p.visible);
+      }),
       d.bus.listen<{ busy: boolean }>(EVENTS.micInUse, ({ busy }) =>
         authority.dispatch({ type: 'mic', now: d.now(), busy }),
       ),
     ])),
   ];
 
+  // A show from before the listener was there is asked about. Any event since then is newer than the answer.
+  const heard = visibilityEvents;
+  native.popoverVisible().then(
+    (shown) => {
+      if (shown && !stopped && heard === visibilityEvents) onVisibility(true);
+    },
+    (e: unknown) => console.warn('could not ask whether the popover is visible', e),
+  );
+
   listCameras();
   d.autostart.isEnabled().then(
     (on) => {
+      if (loginChange > 0) return; // the user was quicker
       launchAtLogin = on;
       changed();
     },

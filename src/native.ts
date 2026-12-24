@@ -13,6 +13,7 @@ export interface Native {
   logMetrics(line: string): void;
   logLine(level: 'info' | 'warn' | 'error', message: string): void;
   notchInfo(): Promise<{ width: number; height: number } | null>;
+  popoverVisible(): Promise<boolean>;
 }
 
 export function tauriNative(): Native {
@@ -36,6 +37,11 @@ export function tauriNative(): Native {
       invoke<{ width: number; height: number } | null>('notch_info').catch((e: unknown) => {
         console.warn('notch_info failed', e);
         return null;
+      }),
+    popoverVisible: () =>
+      invoke<boolean>('popover_visible').catch((e: unknown) => {
+        console.warn('popover_visible failed', e);
+        return false;
       }),
   };
 }
