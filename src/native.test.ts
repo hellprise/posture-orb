@@ -96,6 +96,35 @@ describe('tauriNative', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('goes on after 5 s without an answer, and ignores a late one', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const native = tauriNative();
+    native.showPopover();
+    native.setPopoverPinned(true);
+    native.openCameraSettings();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(sent()).toEqual(['show_popover']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent()).toEqual(['show_popover', 'set_popover_pinned']);
+    expect(warn.mock.calls).toEqual([['show_popover did not answer']]);
+
+    calls[0].fail();
+    await settle();
+    expect(calls).toHaveLength(2); // the late answer does not start the third
+    expect(warn).toHaveBeenCalledTimes(1);
+    calls[1].done();
+    await settle();
+    expect(sent()).toEqual(['show_popover', 'set_popover_pinned', 'open_camera_settings']);
+  });
+
+  it('keeps no timer for an answered command', async () => {
+    const native = tauriNative();
+    native.showPopover();
+    calls[0].done();
+    await settle();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('keeps logging and questions out of the queue', () => {
     const native = tauriNative();
     native.showPopover();

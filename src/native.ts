@@ -18,6 +18,8 @@ export interface Native {
 
 /** How long `quitApp` waits for the commands sent before it. */
 const QUIT_WAIT_MS = 500;
+/** How long a queued command holds up the next one. Creating a window on Windows can take a second or two. */
+const ANSWER_WAIT_MS = 5000;
 
 interface Job {
   command: string;
@@ -31,13 +33,32 @@ export function tauriNative(): Native {
       (e: unknown) => console.warn(`${command} failed`, e),
     );
 
+  /** Resolves on the answer, or without it after a while: one lost command must not stop the rest. */
+  const answered = ({ command, args }: Job) =>
+    new Promise<void>((resolve) => {
+      let late = false;
+      const timer = setTimeout(() => {
+        late = true;
+        console.warn(`${command} did not answer`);
+        resolve();
+      }, ANSWER_WAIT_MS);
+      const settle = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      invoke(command, args).then(settle, (e: unknown) => {
+        if (!late) console.warn(`${command} failed`, e);
+        settle();
+      });
+    });
+
   // Rust runs async commands on a thread pool: sent together, two can be applied in the wrong order.
   const waiting: Job[] = [];
   let busy = false;
   const next = () => {
     const job = waiting.shift();
     busy = job !== undefined;
-    if (job) void call(job.command, job.args).then(next);
+    if (job) void answered(job).then(next);
   };
   const queue = (job: Job) => {
     waiting.push(job);

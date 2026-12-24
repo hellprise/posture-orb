@@ -3,7 +3,7 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { isPermissionGranted, requestPermission } from '@tauri-apps/plugin-notification';
 import { platform } from '@tauri-apps/plugin-os';
-import { StrictMode, useSyncExternalStore } from 'react';
+import { Component, StrictMode, useSyncExternalStore, type ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
 import { createChime } from '../alerts/chime';
 import { deliverAlert, tauriToast, type AlertOutputs } from '../alerts/output';
@@ -28,7 +28,8 @@ async function askToastPermission(): Promise<void> {
   }
 }
 
-async function compose(native: Native): Promise<{ host: Host; engine: Engine }> {
+/** `onHost` hears of the host as soon as there is one, so that a later failure can stop it. */
+async function compose(native: Native, onHost: (h: Host) => void): Promise<{ host: Host; engine: Engine }> {
   const now = () => Date.now();
   const bus = tauriBus();
   const app = tauriKeyValue('settings.json');
@@ -77,6 +78,7 @@ async function compose(native: Native): Promise<{ host: Host; engine: Engine }> 
     askToastPermission: () => void askToastPermission(),
     now,
   });
+  onHost(host);
   await serveAuthority(authority, bus);
   return { host, engine };
 }
@@ -86,23 +88,50 @@ function App({ host, onHeight }: { host: Host; onHeight(height: number): void })
   return <Popover state={state} actions={host.actions} onHeight={onHeight} />;
 }
 
+function Panel({ text }: { text: string }) {
+  return (
+    <div className="flex w-[380px] rounded-[14px] border border-raised bg-panel p-4 font-ui text-[13px] text-fg">{text}</div>
+  );
+}
+
+/** A view that throws must not leave an empty window. The engine is outside React and goes on. */
+export class ProblemBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('the popover failed', error);
+  }
+
+  render() {
+    return this.state.failed ? (
+      <Panel text="PostureOrb ran into a problem. Quit it from the tray and open it again." />
+    ) : (
+      this.props.children
+    );
+  }
+}
+
 export async function startPopover(native: Native): Promise<void> {
   const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
+  let started: Host | null = null;
   try {
-    const { host, engine } = await compose(native);
+    const { host, engine } = await compose(native, (h) => (started = h));
     const onHeight = heightSync({ apply: native.setPopoverHeight });
     root.render(
       <StrictMode>
-        <App host={host} onHeight={onHeight} />
+        <ProblemBoundary>
+          <App host={host} onHeight={onHeight} />
+        </ProblemBoundary>
       </StrictMode>,
     );
     engine.start();
   } catch (e) {
     console.error('PostureOrb could not start', e);
-    root.render(
-      <div className="flex w-[380px] rounded-[14px] border border-raised bg-panel p-4 font-ui text-[13px] text-fg">
-        PostureOrb could not start. Quit it from the tray and open it again.
-      </div>,
-    );
+    (started as Host | null)?.stop();
+    root.render(<Panel text="PostureOrb could not start. Quit it from the tray and open it again." />);
   }
 }

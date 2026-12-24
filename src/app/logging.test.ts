@@ -75,6 +75,49 @@ describe('startLogging', () => {
     expect(logLine).toHaveBeenCalledTimes(1);
   });
 
+  it('does not repeat a message that the stack already has', () => {
+    start();
+    const v8 = Object.assign(new Error('boom'), { stack: 'Error: boom\n    at a (x.js:1)' });
+    const renamed = Object.assign(new Error('gone'), { name: 'CameraError', stack: 'Error: gone\n    at b' });
+    const webkit = Object.assign(new Error('boom'), { stack: 'a@x.js:1' });
+    out.error(v8);
+    out.error(renamed);
+    out.error(webkit);
+    expect(logLine.mock.calls.map((c) => c[1])).toEqual([
+      'Error: boom\n    at a (x.js:1)',
+      'CameraError\nError: gone\n    at b',
+      'Error: boom\na@x.js:1',
+    ]);
+  });
+
+  it('logs the ordinary messages of MediaPipe once each, as info, outside the limit', () => {
+    start();
+    for (let i = 0; i < 30; i++) {
+      out.error('INFO: Created TensorFlow Lite XNNPACK delegate for CPU.');
+      out.warn(`W1224 17:29:${10 + i}.524000 2333264 gl_context.cc:1136] OpenGL error checking is disabled`);
+      out.error('I0000 00:00:1766597395.1 1 gl_context.cc:369] GL version: 3.0');
+    }
+    expect(logLine.mock.calls.map((c) => c[0])).toEqual(['info', 'info', 'info']);
+    expect(printed.warn).toHaveLength(30);
+    expect(printed.error).toHaveLength(60);
+    for (let i = 0; i < 20; i++) out.warn('real');
+    expect(logLine).toHaveBeenCalledTimes(23);
+  });
+
+  it('takes only those for ordinary messages', () => {
+    start();
+    out.error('E0000 00:00:1.0 1 a.cc:1] failed');
+    out.warn('INFORMATION: no');
+    out.warn('W123 short');
+    expect(logLine.mock.calls.map((c) => c[0])).toEqual(['error', 'warn', 'warn']);
+  });
+
+  it('stops keeping new ordinary messages after 100', () => {
+    start();
+    for (let i = 0; i < 150; i++) out.error(`INFO: step ${i}`);
+    expect(logLine).toHaveBeenCalledTimes(100);
+  });
+
   it('can be stopped', () => {
     const stop = start();
     stop();
