@@ -1,5 +1,7 @@
 //! PURE window geometry for the popover and overlay windows. Orb numbers mirror ORB_WINDOW / orbLayout in src/contracts.ts.
 
+use std::time::Duration;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f64,
@@ -18,6 +20,8 @@ pub enum Corner {
     Br,
 }
 
+pub const ORB_W: f64 = 300.0;
+pub const ORB_H: f64 = 200.0;
 const WINDOW_CY: f64 = 100.0;
 const ORB_RADIUS: f64 = 36.0;
 const MARGIN: f64 = 24.0;
@@ -25,7 +29,11 @@ const STRIP_W: f64 = 92.0;
 const STRIP_Y: f64 = 82.0;
 const STRIP_H: f64 = 36.0;
 const NOTCH_W: f64 = 460.0;
-const NOTCH_H: f64 = 90.0;
+const NOTCH_H: f64 = 120.0;
+/// How close the cursor has to be to the orb window for the fast poll.
+const NEAR: f64 = 300.0;
+const FAST_POLL: Duration = Duration::from_millis(33);
+const SLOW_POLL: Duration = Duration::from_millis(100);
 const MENU_BAR_MIN: f64 = 18.0;
 const MENU_BAR_MAX: f64 = 50.0;
 
@@ -143,6 +151,54 @@ pub fn notch_frame(screen: Rect) -> Rect {
         y: screen.y,
         w: NOTCH_W,
         h: NOTCH_H,
+    }
+}
+
+/// The notch, logical px: what the two menu bar areas leave of the screen width, as high as
+/// the safe area. `None` without a notch.
+pub fn notch_size(
+    screen_w: f64,
+    left_aux_w: f64,
+    right_aux_w: f64,
+    safe_top: f64,
+) -> Option<(f64, f64)> {
+    let width = screen_w - left_aux_w - right_aux_w;
+    (width > 0.0 && safe_top > 0.0).then_some((width, safe_top))
+}
+
+/// Whether the cursor holds the orb hovered, and when to look again. `cursor` and `origin`
+/// (of the orb window) are physical px.
+pub fn hover_step(
+    was_inside: bool,
+    cursor: (f64, f64),
+    origin: (i32, i32),
+    scale: f64,
+    corner: Corner,
+) -> (bool, Duration) {
+    let local = (
+        (cursor.0 - f64::from(origin.0)) / scale,
+        (cursor.1 - f64::from(origin.1)) / scale,
+    );
+    let near = (local.0 - ORB_W / 2.0).hypot(local.1 - ORB_H / 2.0) <= NEAR;
+    (
+        hit_orb(local, corner, was_inside),
+        if near { FAST_POLL } else { SLOW_POLL },
+    )
+}
+
+/// What the overlay and popover positions depend on: the primary monitor, physical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DisplaySignature {
+    pub screen: Rect,
+    pub work: Rect,
+    pub scale: f64,
+}
+
+pub fn display_signature(screen: Rect, work: Rect, scale: f64) -> DisplaySignature {
+    DisplaySignature {
+        screen,
+        work,
+        scale,
     }
 }
 
@@ -298,11 +354,11 @@ mod tests {
     fn notch_is_centred_at_the_top() {
         assert_eq!(
             notch_frame(rect(0.0, 0.0, 1440.0, 900.0)),
-            rect(490.0, 0.0, 460.0, 90.0)
+            rect(490.0, 0.0, 460.0, 120.0)
         );
         assert_eq!(
             notch_frame(rect(-1920.0, -200.0, 1920.0, 1080.0)),
-            rect(-1190.0, -200.0, 460.0, 90.0)
+            rect(-1190.0, -200.0, 460.0, 120.0)
         );
     }
 
@@ -378,6 +434,73 @@ mod tests {
         assert_eq!(monitor_under(on_laptop, &two, true), Some(0));
         let on_external = rect(2800.0, 0.0, 30.0, 24.0);
         assert_eq!(monitor_under(on_external, &two, true), Some(1));
+    }
+
+    #[test]
+    fn notch_size_is_what_the_menu_bar_areas_leave() {
+        assert_eq!(notch_size(1512.0, 663.0, 664.0, 32.0), Some((185.0, 32.0)));
+        assert_eq!(notch_size(1512.0, 663.0, 664.0, 0.0), None);
+        assert_eq!(notch_size(1512.0, 756.0, 756.0, 32.0), None);
+        assert_eq!(notch_size(1512.0, 800.0, 800.0, 32.0), None);
+    }
+
+    /// Window at (1000, 500).
+    fn hover(was_inside: bool, cursor: (f64, f64), scale: f64, corner: Corner) -> (bool, u128) {
+        let (inside, next) = hover_step(was_inside, cursor, (1000, 500), scale, corner);
+        (inside, next.as_millis())
+    }
+
+    #[test]
+    fn hover_on_the_orb() {
+        assert_eq!(hover(false, (1100.0, 600.0), 1.0, Corner::Tl), (true, 33));
+        assert_eq!(hover(true, (1100.0, 600.0), 1.0, Corner::Tl), (true, 33));
+    }
+
+    #[test]
+    fn hover_on_the_strip_only_keeps_what_the_orb_started() {
+        assert_eq!(hover(false, (1180.0, 600.0), 1.0, Corner::Tl), (false, 33));
+        assert_eq!(hover(true, (1180.0, 600.0), 1.0, Corner::Tl), (true, 33));
+    }
+
+    #[test]
+    fn hover_polls_slowly_far_from_the_window() {
+        // The window centre is at (1150, 600).
+        assert_eq!(hover(false, (1450.0, 600.0), 1.0, Corner::Tl), (false, 33));
+        assert_eq!(hover(false, (1451.0, 600.0), 1.0, Corner::Tl), (false, 100));
+        assert_eq!(hover(true, (3000.0, 2000.0), 1.0, Corner::Tl), (false, 100));
+    }
+
+    #[test]
+    fn hover_works_in_logical_px_on_a_scaled_monitor() {
+        assert_eq!(hover(false, (1200.0, 700.0), 2.0, Corner::Tl), (true, 33));
+        assert_eq!(hover(false, (1100.0, 600.0), 2.0, Corner::Tl), (false, 33));
+        assert_eq!(hover(false, (1900.0, 700.0), 2.0, Corner::Tl), (false, 33));
+        assert_eq!(hover(false, (1901.0, 700.0), 2.0, Corner::Tl), (false, 100));
+    }
+
+    #[test]
+    fn hover_on_a_right_corner() {
+        assert_eq!(hover(false, (1200.0, 600.0), 1.0, Corner::Tr), (true, 33));
+        assert_eq!(hover(false, (1100.0, 600.0), 1.0, Corner::Tr), (false, 33));
+        assert_eq!(hover(true, (1100.0, 600.0), 1.0, Corner::Tr), (true, 33));
+    }
+
+    #[test]
+    fn every_part_of_the_display_is_in_its_signature() {
+        let screen = rect(0.0, 0.0, 3024.0, 1964.0);
+        let work = rect(0.0, 66.0, 3024.0, 1898.0);
+        let base = display_signature(screen, work, 2.0);
+        assert_eq!(base, display_signature(screen, work, 2.0));
+        let moved = Rect { x: 1.0, ..screen };
+        assert_ne!(base, display_signature(moved, work, 2.0));
+        let resized = Rect {
+            w: 2880.0,
+            ..screen
+        };
+        assert_ne!(base, display_signature(resized, work, 2.0));
+        assert_ne!(base, display_signature(screen, work, 1.0));
+        let docked = Rect { h: 1800.0, ..work };
+        assert_ne!(base, display_signature(screen, docked, 2.0));
     }
 
     #[test]

@@ -5,7 +5,9 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::applog;
+use crate::geometry::Corner;
 use crate::tray::{self, TrayStatus};
+use crate::windows::overlays::{self, Style};
 use crate::windows::popover;
 
 const CAMERA_SETTINGS: &str = if cfg!(windows) {
@@ -40,10 +42,14 @@ pub async fn popover_visible() -> bool {
     popover::is_open()
 }
 
-/// Stub until the overlay windows exist.
+/// Async: building a window inside a synchronous command deadlocks on Windows.
 #[tauri::command]
-pub async fn set_overlay(style: String, corner: String) {
-    let _ = (style, corner);
+pub async fn set_overlay(app: AppHandle, style: Style, corner: String) {
+    let Some(corner) = Corner::parse(&corner) else {
+        applog::line(&app, "warn", &format!("set_overlay: no corner {corner}"));
+        return;
+    };
+    overlays::set(&app, style, corner);
 }
 
 #[tauri::command]
@@ -78,8 +84,8 @@ pub async fn log_line(app: AppHandle, level: String, message: String) {
     applog::line(&app, level, &message);
 }
 
-/// Stub until the notch window exists.
 #[tauri::command]
-pub async fn notch_info() -> Option<NotchSize> {
-    None
+pub async fn notch_info(app: AppHandle) -> Option<NotchSize> {
+    let (width, height) = overlays::notch_info(&app)?;
+    Some(NotchSize { width, height })
 }

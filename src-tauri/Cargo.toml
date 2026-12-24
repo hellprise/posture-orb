@@ -45,10 +45,17 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
   "NSApplication",
   "NSResponder",
   "NSRunningApplication",
+  "NSScreen",
   "NSWindow",
   "NSWorkspace",
 ] }
-objc2-foundation = { version = "0.3.2", features = ["NSProcessInfo", "NSString"] }
+objc2-foundation = { version = "0.3.2", features = [
+  "objc2-core-foundation",
+  "NSArray",
+  "NSGeometry",
+  "NSProcessInfo",
+  "NSString",
+] }
 objc2-core-audio = { version = "0.3", default-features = false, features = [
   "std",
   "AudioHardware",

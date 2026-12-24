@@ -1,7 +1,7 @@
 mod applog;
 mod calls;
 mod commands;
-#[allow(dead_code)] // the overlay geometry is used from N2
+mod cursor;
 mod geometry;
 mod power;
 mod tick;
@@ -59,6 +59,7 @@ pub fn run() {
             );
             tray::build(handle)?;
             popover::create(handle)?;
+            cursor::start(handle.clone());
             tick::start(handle.clone());
             calls::start(handle.clone());
             Ok(())

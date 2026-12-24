@@ -6,13 +6,10 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, PhysicalPosition,
-    PhysicalSize, Webview, WebviewWindow, WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, Webview, WebviewWindow, WindowEvent};
 
 use crate::geometry::{self, Rect};
-use crate::windows::{POPOVER, base_builder};
+use crate::windows::{self, POPOVER, base_builder};
 use crate::{applog, tray, webkit};
 
 const WIDTH: f64 = 380.0;
@@ -179,7 +176,6 @@ pub fn set_pinned(app: &AppHandle, pinned: bool) {
 }
 
 /// Re-applies height and position after the displays changed.
-#[allow(dead_code)] // called from N2
 pub fn place(app: &AppHandle) {
     on_main(app, |app| {
         state().clicked = None;
@@ -188,9 +184,7 @@ pub fn place(app: &AppHandle) {
 }
 
 fn on_main(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
-    let handle = app.clone();
-    let result = app.run_on_main_thread(move || f(&handle));
-    applog::report(app, "popover", result);
+    windows::on_main(app, "popover", f);
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -249,17 +243,6 @@ fn announce(app: &AppHandle, visible: bool) {
     applog::report(app, "popover visibility event", result);
 }
 
-fn bounds(monitor: &Monitor) -> (Rect, f64) {
-    let (position, size) = (monitor.position(), monitor.size());
-    let rect = Rect {
-        x: position.x.into(),
-        y: position.y.into(),
-        w: size.width.into(),
-        h: size.height.into(),
-    };
-    (rect, monitor.scale_factor())
-}
-
 /// Sizes and positions the window on the monitor of the tray icon, else the primary one.
 fn apply(app: &AppHandle) {
     let Some(win) = window(app) else { return };
@@ -273,7 +256,7 @@ fn apply(app: &AppHandle) {
     });
 
     let monitors = app.available_monitors().unwrap_or_default();
-    let all: Vec<_> = monitors.iter().map(bounds).collect();
+    let all: Vec<_> = monitors.iter().map(windows::bounds).collect();
     let under = tray_rect.and_then(|t| geometry::monitor_under(t, &all, cfg!(target_os = "macos")));
     let monitor = match under {
         Some(i) => monitors.get(i).cloned(),
@@ -282,13 +265,7 @@ fn apply(app: &AppHandle) {
     let Some(monitor) = monitor else { return };
 
     let scale = monitor.scale_factor();
-    let area = monitor.work_area();
-    let work = Rect {
-        x: area.position.x.into(),
-        y: area.position.y.into(),
-        w: area.size.width.into(),
-        h: area.size.height.into(),
-    };
+    let work = windows::work_area(&monitor);
     let frame = geometry::popover_frame(
         under.and(tray_rect),
         work,
@@ -298,19 +275,7 @@ fn apply(app: &AppHandle) {
         cfg!(windows),
     );
 
-    if cfg!(target_os = "macos") {
-        // Points: tao would convert physical px with the scale of the screen the window is on.
-        let size = LogicalSize::new(frame.w / scale, frame.h / scale);
-        let position = LogicalPosition::new(frame.x / scale, frame.y / scale);
-        applog::report(app, "popover size", win.set_size(size));
-        applog::report(app, "popover position", win.set_position(position));
-    } else {
-        // Move first: arriving on a monitor with another DPI rescales the window.
-        let position = PhysicalPosition::new(frame.x.round() as i32, frame.y.round() as i32);
-        let size = PhysicalSize::new(frame.w.round() as u32, frame.h.round() as u32);
-        applog::report(app, "popover position", win.set_position(position));
-        applog::report(app, "popover size", win.set_size(size));
-    }
+    windows::set_frame(app, &win, frame, scale);
     #[cfg(target_os = "macos")]
     super::macos::invalidate_shadow(&win);
 }
