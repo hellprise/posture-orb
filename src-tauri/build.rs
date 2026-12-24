@@ -10,6 +10,7 @@ fn main() {
         "log_metrics",
         "log_line",
         "notch_info",
+        "popover_visible",
     ];
     let attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(commands));

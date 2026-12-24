@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, PhysicalPosition,
-    PhysicalSize, WebviewWindow, WindowEvent,
+    PhysicalSize, Webview, WebviewWindow, WindowEvent,
 };
 
 use crate::geometry::{self, Rect};
@@ -23,7 +23,11 @@ const TRAY_CLICK_DEBOUNCE: Duration = Duration::from_millis(300);
 
 struct State {
     open: bool,
+    /// From `WindowEvent::Focused`: on Windows `is_focused()` is false once WebView2 has the focus.
+    focused: bool,
     pinned: bool,
+    /// Set by a press on the tray icon, taken when the button comes up.
+    pressed: Option<Press>,
     hidden_by_blur_at: Option<Instant>,
     height: f64,
     /// From the click that opened it; `None` asks the tray icon.
@@ -32,7 +36,9 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     open: false,
+    focused: false,
     pinned: false,
+    pressed: None,
     hidden_by_blur_at: None,
     height: INITIAL_HEIGHT,
     clicked: None,
@@ -52,6 +58,25 @@ pub fn ignore_tray_click(hidden_by_blur_at: Option<Instant>, now: Instant) -> bo
     hidden_by_blur_at.is_some_and(|at| now.saturating_duration_since(at) < TRAY_CLICK_DEBOUNCE)
 }
 
+/// What a press on the tray icon will do when the button comes up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Press {
+    Open,
+    Close,
+    Ignore,
+}
+
+/// Decided at button down: a slow press must not outlast the debounce and reopen the popover.
+pub fn tray_press(open: bool, hidden_by_blur_at: Option<Instant>, now: Instant) -> Press {
+    if open {
+        Press::Close
+    } else if ignore_tray_click(hidden_by_blur_at, now) {
+        Press::Ignore
+    } else {
+        Press::Open
+    }
+}
+
 /// Creates the window concealed. Call from `setup` only: on Windows building a window inside a
 /// command or an event handler deadlocks.
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -62,7 +87,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
     let handle = app.clone();
     win.on_window_event(move |event| match event {
-        WindowEvent::Focused(false) => on_blur(&handle),
+        WindowEvent::Focused(focused) => {
+            state().focused = *focused;
+            if !focused {
+                on_blur(&handle);
+            }
+        }
         // Cmd+W and Alt+F4: destroying the window would end the engine.
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -92,18 +122,34 @@ pub fn hide(app: &AppHandle) {
     on_main(app, close);
 }
 
-/// The tray icon was clicked; `tray` is its rectangle.
+/// Whether the popover is open, by our own flag: a concealed window counts as visible to the OS.
+pub fn is_open() -> bool {
+    state().open
+}
+
+/// The tray icon was pressed.
+pub fn press(app: &AppHandle) {
+    on_main(app, |_| {
+        let mut s = state();
+        s.pressed = Some(tray_press(s.open, s.hidden_by_blur_at, Instant::now()));
+    });
+}
+
+/// The click on the tray icon is complete; `tray` is its rectangle.
 pub fn toggle(app: &AppHandle, tray: Rect) {
     on_main(app, move |app| {
-        let (is_open, blurred_at) = {
-            let s = state();
-            (s.open, s.hidden_by_blur_at)
+        let press = {
+            let mut s = state();
+            let pressed = s.pressed.take();
+            pressed.unwrap_or_else(|| tray_press(s.open, s.hidden_by_blur_at, Instant::now()))
         };
-        if is_open {
-            close(app);
-        } else if !ignore_tray_click(blurred_at, Instant::now()) {
-            state().clicked = Some(tray);
-            open(app);
+        match press {
+            Press::Open => {
+                state().clicked = Some(tray);
+                open(app);
+            }
+            Press::Close => close(app),
+            Press::Ignore => {}
         }
     });
 }
@@ -121,13 +167,12 @@ pub fn set_height(app: &AppHandle, logical: f64) {
 
 pub fn set_pinned(app: &AppHandle, pinned: bool) {
     on_main(app, move |app| {
-        let is_open = {
+        let abandoned = {
             let mut s = state();
             s.pinned = pinned;
-            s.open
+            !pinned && s.open && !s.focused
         };
-        let unfocused = window(app).is_some_and(|w| !w.is_focused().unwrap_or(true));
-        if !pinned && is_open && unfocused {
+        if abandoned {
             close(app);
         }
     });
@@ -144,29 +189,31 @@ pub fn place(app: &AppHandle) {
 
 fn on_main(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
     let handle = app.clone();
-    if let Err(e) = app.run_on_main_thread(move || f(&handle)) {
-        applog::line(app, "warn", &format!("popover: {e}"));
-    }
+    let result = app.run_on_main_thread(move || f(&handle));
+    applog::report(app, "popover", result);
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(POPOVER)
 }
 
-fn report(app: &AppHandle, what: &str, result: tauri::Result<()>) {
-    if let Err(e) = result {
-        applog::line(app, "warn", &format!("popover {what}: {e}"));
-    }
-}
-
 fn open(app: &AppHandle) {
     let Some(win) = window(app) else { return };
     state().open = true;
+    #[cfg(target_os = "macos")]
+    super::macos::remember_frontmost();
     apply(app);
     #[cfg(target_os = "macos")]
     super::macos::reveal(&win);
-    report(app, "show", win.show());
-    report(app, "focus", win.set_focus());
+    applog::report(app, "popover show", win.show());
+    applog::report(app, "popover focus", win.set_focus());
+    // The webview itself too, so that Tab and Space work before the first click.
+    let webview: &Webview = win.as_ref();
+    applog::report(app, "popover webview focus", webview.set_focus());
+    // Windows: showing on a monitor with another scale can resize a window placed while hidden.
+    if cfg!(windows) {
+        apply(app);
+    }
     announce(app, true);
 }
 
@@ -177,9 +224,12 @@ fn close(app: &AppHandle) {
     }
     let Some(win) = window(app) else { return };
     #[cfg(target_os = "macos")]
-    super::macos::conceal(&win);
+    {
+        super::macos::conceal(&win);
+        super::macos::return_focus();
+    }
     #[cfg(not(target_os = "macos"))]
-    report(app, "hide", win.hide());
+    applog::report(app, "popover hide", win.hide());
     announce(app, false);
 }
 
@@ -196,7 +246,7 @@ fn on_blur(app: &AppHandle) {
 
 fn announce(app: &AppHandle, visible: bool) {
     let result = app.emit("popover://visibility", Visibility { visible });
-    report(app, "visibility event", result);
+    applog::report(app, "popover visibility event", result);
 }
 
 fn bounds(monitor: &Monitor) -> (Rect, f64) {
@@ -252,14 +302,14 @@ fn apply(app: &AppHandle) {
         // Points: tao would convert physical px with the scale of the screen the window is on.
         let size = LogicalSize::new(frame.w / scale, frame.h / scale);
         let position = LogicalPosition::new(frame.x / scale, frame.y / scale);
-        report(app, "size", win.set_size(size));
-        report(app, "position", win.set_position(position));
+        applog::report(app, "popover size", win.set_size(size));
+        applog::report(app, "popover position", win.set_position(position));
     } else {
         // Move first: arriving on a monitor with another DPI rescales the window.
         let position = PhysicalPosition::new(frame.x.round() as i32, frame.y.round() as i32);
         let size = PhysicalSize::new(frame.w.round() as u32, frame.h.round() as u32);
-        report(app, "position", win.set_position(position));
-        report(app, "size", win.set_size(size));
+        applog::report(app, "popover position", win.set_position(position));
+        applog::report(app, "popover size", win.set_size(size));
     }
     #[cfg(target_os = "macos")]
     super::macos::invalidate_shadow(&win);
@@ -277,5 +327,16 @@ mod tests {
         assert!(!ignore_tray_click(None, now));
         assert!(ignore_tray_click(ago(299), now));
         assert!(!ignore_tray_click(ago(300), now));
+    }
+
+    #[test]
+    fn a_tray_press_is_decided_at_button_down() {
+        let now = Instant::now();
+        let ago = |ms| now.checked_sub(Duration::from_millis(ms));
+        assert_eq!(tray_press(true, None, now), Press::Close);
+        assert_eq!(tray_press(true, ago(10), now), Press::Close);
+        assert_eq!(tray_press(false, None, now), Press::Open);
+        assert_eq!(tray_press(false, ago(10), now), Press::Ignore);
+        assert_eq!(tray_press(false, ago(300), now), Press::Open);
     }
 }

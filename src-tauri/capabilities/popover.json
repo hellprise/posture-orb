@@ -5,6 +5,7 @@
   "windows": ["popover"],
   "permissions": [
     "allow-show-popover",
+    "allow-popover-visible",
     "allow-set-popover-height",
     "allow-set-popover-pinned",
     "allow-set-overlay",

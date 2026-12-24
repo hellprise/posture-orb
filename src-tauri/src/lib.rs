@@ -16,7 +16,7 @@ use crate::windows::popover;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // First, so that a second start ends before anything else is set up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             popover::show(app);
@@ -40,10 +40,11 @@ pub fn run() {
             commands::log_metrics,
             commands::log_line,
             commands::notch_info,
+            commands::popover_visible,
         ])
+        // Its Cmd+Q would end the app without the `quit` event.
+        .enable_macos_default_menu(false)
         .setup(|app| {
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             power::prevent_app_nap();
             let handle = app.handle();
             applog::line(
@@ -61,18 +62,28 @@ pub fn run() {
             tick::start(handle.clone());
             calls::start(handle.clone());
             Ok(())
-        })
-        .build(tauri::generate_context!())
-        .expect("error while running tauri application")
-        .run(|app, event| match event {
-            // Only `app.exit` ends the process: it carries a code.
-            RunEvent::ExitRequested {
-                code: None, api, ..
-            } => api.prevent_exit(),
-            #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => popover::show(app),
-            _ => {
-                let _ = app;
-            }
         });
+    // A start must not take the focus from the application in use.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
+
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = builder
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application");
+    // Before `run`, so that it holds at launch already.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+    app.run(|app, event| match event {
+        // Only `app.exit` ends the process: it carries a code.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => popover::show(app),
+        _ => {
+            let _ = app;
+        }
+    });
 }

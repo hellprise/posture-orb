@@ -35,6 +35,11 @@ pub async fn set_popover_pinned(app: AppHandle, pinned: bool) {
     popover::set_pinned(&app, pinned);
 }
 
+#[tauri::command]
+pub async fn popover_visible() -> bool {
+    popover::is_open()
+}
+
 /// Stub until the overlay windows exist.
 #[tauri::command]
 pub async fn set_overlay(style: String, corner: String) {

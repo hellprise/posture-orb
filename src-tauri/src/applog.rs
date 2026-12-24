@@ -1,5 +1,6 @@
 //! Local log files under `app_log_dir()`: `app.log` and `metrics.jsonl`, one rotation each.
 
+use std::fmt::Display;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -26,6 +27,13 @@ pub fn line(app: &AppHandle, level: &str, message: &str) {
         &format!("{ms} {level} {}", clean(message)),
         LOG_MAX,
     );
+}
+
+/// Logs a failed call as a warning.
+pub fn report<E: Display>(app: &AppHandle, what: &str, result: Result<(), E>) {
+    if let Err(e) = result {
+        line(app, "warn", &format!("{what}: {e}"));
+    }
 }
 
 /// Writes one JSON object to `metrics.jsonl`.

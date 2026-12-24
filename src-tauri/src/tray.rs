@@ -16,6 +16,8 @@ use crate::{applog, windows::popover};
 
 pub const TRAY_ID: &str = "tray";
 const ICON_SIZE: u32 = if cfg!(target_os = "macos") { 36 } else { 32 };
+/// macOS draws the image 22 pt high: 44 px keep the 36 px ring at 2 px per point.
+const CANVAS_SIZE: u32 = if cfg!(target_os = "macos") { 44 } else { 32 };
 /// How long the page gets to save its state after `Quit`.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(2);
 const PAUSE: &str = "Pause monitoring";
@@ -41,7 +43,9 @@ impl TrayStatus {
     }
 
     fn icon(self) -> Image<'static> {
-        Image::new_owned(ring_rgba(ICON_SIZE, self.colour()), ICON_SIZE, ICON_SIZE)
+        let ring = ring_rgba(ICON_SIZE, self.colour());
+        let pixels = pad_rgba(&ring, ICON_SIZE, CANVAS_SIZE);
+        Image::new_owned(pixels, CANVAS_SIZE, CANVAS_SIZE)
     }
 }
 
@@ -92,6 +96,18 @@ pub fn ring_rgba(size: u32, colour: [u8; 3]) -> Vec<u8> {
     pixels
 }
 
+/// `pixels` (`size`×`size` RGBA) in the middle of a transparent `canvas`×`canvas` image.
+fn pad_rgba(pixels: &[u8], size: u32, canvas: u32) -> Vec<u8> {
+    let (row, wide) = (size as usize * 4, canvas as usize * 4);
+    let margin = (canvas - size) as usize / 2;
+    let mut padded = vec![0; wide * canvas as usize];
+    for (y, line) in pixels.chunks_exact(row).enumerate() {
+        let start = (y + margin) * wide + margin * 4;
+        padded[start..start + row].copy_from_slice(line);
+    }
+    padded
+}
+
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", PAUSE, true, None::<&str>)?;
@@ -132,12 +148,16 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .on_tray_icon_event(|icon, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
+                button_state,
                 rect,
                 ..
             } = event
             {
-                popover::toggle(icon.app_handle(), physical(rect));
+                let app = icon.app_handle();
+                match button_state {
+                    MouseButtonState::Down => popover::press(app),
+                    MouseButtonState::Up => popover::toggle(app, physical(rect)),
+                }
             }
         })
         .build(app)?;
@@ -189,27 +209,21 @@ pub fn update(app: &AppHandle, status: TrayStatus, paused: bool, diagnostics: bo
             diagnostics: check,
         } = tray.handles.clone();
         if last.status != status {
-            report(&handle, "tray icon", icon.set_icon(Some(status.icon())));
+            applog::report(&handle, "tray icon", icon.set_icon(Some(status.icon())));
         }
         if last.paused != paused {
             let text = if paused { RESUME } else { PAUSE };
-            report(&handle, "tray pause item", pause.set_text(text));
+            applog::report(&handle, "tray pause item", pause.set_text(text));
         }
         if last.diagnostics != diagnostics {
-            report(&handle, "tray check item", check.set_checked(diagnostics));
+            applog::report(&handle, "tray check item", check.set_checked(diagnostics));
         }
     });
-    report(app, "tray update", result);
-}
-
-fn report(app: &AppHandle, what: &str, result: tauri::Result<()>) {
-    if let Err(e) = result {
-        applog::line(app, "warn", &format!("{what}: {e}"));
-    }
+    applog::report(app, "tray update", result);
 }
 
 fn send(app: &AppHandle, command: AppCommand) {
-    report(app, "app://command", app.emit("app://command", command));
+    applog::report(app, "app://command", app.emit("app://command", command));
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
@@ -224,7 +238,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .diagnostics;
-                report(
+                applog::report(
                     app,
                     "tray check item",
                     tray.handles.diagnostics.set_checked(on),
@@ -280,5 +294,27 @@ mod tests {
         // Outer radius 13, inner 10: the middle of the stroke is 11.5 left of the centre.
         assert_eq!(at(6, 18), [0x10, 0xB9, 0x81, 255]);
         assert!(px.chunks(4).any(|p| p[3] > 0 && p[3] < 255));
+    }
+
+    #[test]
+    fn padding_centres_the_image_on_a_transparent_canvas() {
+        let padded = pad_rgba(&[255; 2 * 2 * 4], 2, 4);
+        assert_eq!(padded.len(), 4 * 4 * 4);
+        for (i, pixel) in padded.chunks(4).enumerate() {
+            let inside = (1..3).contains(&(i % 4)) && (1..3).contains(&(i / 4));
+            assert_eq!(pixel, [if inside { 255 } else { 0 }; 4], "pixel {i}");
+        }
+    }
+
+    #[test]
+    fn the_menu_bar_icon_keeps_the_ring_size() {
+        let colour = [0x10, 0xB9, 0x81];
+        let padded = pad_rgba(&ring_rgba(36, colour), 36, 44);
+        assert_eq!(padded.len(), 44 * 44 * 4);
+        // Four transparent pixels on every side, then the ring of the 36 px image.
+        let at = |x: usize, y: usize| &padded[(y * 44 + x) * 4..(y * 44 + x) * 4 + 4];
+        assert_eq!(at(10, 22), [0x10, 0xB9, 0x81, 255]);
+        assert_eq!(at(3, 22)[3], 0);
+        assert_eq!(at(22, 22)[3], 0);
     }
 }
