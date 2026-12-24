@@ -16,19 +16,59 @@ export interface Native {
   popoverVisible(): Promise<boolean>;
 }
 
+/** How long `quitApp` waits for the commands sent before it. */
+const QUIT_WAIT_MS = 500;
+
+interface Job {
+  command: string;
+  args?: Record<string, unknown>;
+}
+
 export function tauriNative(): Native {
-  const call = (command: string, args?: Record<string, unknown>) => {
-    invoke(command, args).catch((e: unknown) => console.warn(`${command} failed`, e));
+  const call = (command: string, args?: Record<string, unknown>) =>
+    invoke(command, args).then(
+      () => {},
+      (e: unknown) => console.warn(`${command} failed`, e),
+    );
+
+  // Rust runs async commands on a thread pool: sent together, two can be applied in the wrong order.
+  const waiting: Job[] = [];
+  let busy = false;
+  const next = () => {
+    const job = waiting.shift();
+    busy = job !== undefined;
+    if (job) void call(job.command, job.args).then(next);
   };
+  const queue = (job: Job) => {
+    waiting.push(job);
+    if (!busy) next();
+  };
+
+  const quit = () => {
+    const job: Job = { command: 'quit_app' };
+    queue(job);
+    if (!waiting.includes(job)) return;
+    setTimeout(() => {
+      if (!waiting.includes(job)) return; // it had its turn
+      waiting.length = 0; // nothing matters after quitting
+      void call(job.command);
+    }, QUIT_WAIT_MS);
+  };
+
   return {
-    showPopover: () => call('show_popover'),
-    setPopoverHeight: (height) => call('set_popover_height', { height }),
-    setPopoverPinned: (pinned) => call('set_popover_pinned', { pinned }),
-    setOverlay: (style, corner) => call('set_overlay', { style, corner }),
-    setTray: ({ status, paused, diagnostics }) => call('set_tray', { status, paused, diagnostics }),
-    openCameraSettings: () => call('open_camera_settings'),
-    quitApp: () => call('quit_app'),
-    logMetrics: (line) => call('log_metrics', { line }),
+    showPopover: () => queue({ command: 'show_popover' }),
+    setPopoverHeight: (height) => {
+      const last = waiting[waiting.length - 1];
+      // Only the newest of the heights still waiting matters.
+      if (last?.command === 'set_popover_height') last.args = { height };
+      else queue({ command: 'set_popover_height', args: { height } });
+    },
+    setPopoverPinned: (pinned) => queue({ command: 'set_popover_pinned', args: { pinned } }),
+    setOverlay: (style, corner) => queue({ command: 'set_overlay', args: { style, corner } }),
+    setTray: ({ status, paused, diagnostics }) => queue({ command: 'set_tray', args: { status, paused, diagnostics } }),
+    openCameraSettings: () => queue({ command: 'open_camera_settings' }),
+    quitApp: quit,
+    logMetrics: (line) => void call('log_metrics', { line }),
     logLine: (level, message) => {
       // Silent: console warnings are logged through here, so reporting would loop.
       invoke('log_line', { level, message }).catch(() => {});
