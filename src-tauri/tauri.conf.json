@@ -10,18 +10,8 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "label": "popover",
-        "title": "PostureOrb",
-        "width": 380,
-        "height": 600,
-        "resizable": false,
-        "visible": true,
-        "backgroundThrottling": "disabled",
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-background-media-suspend"
-      }
-    ],
+    "macOSPrivateApi": true,
+    "windows": [],
     "security": {
       "csp": {
         "default-src": "'self'",
@@ -31,7 +21,9 @@
         "media-src": "'self' blob:",
         "img-src": "'self' data: blob:",
         "font-src": "'self' data:",
-        "style-src": "'self' 'unsafe-inline'"
+        "style-src": "'self' 'unsafe-inline'",
+        "form-action": "'none'",
+        "base-uri": "'self'"
       },
       "devCsp": {
         "default-src": "'self'",
@@ -41,7 +33,9 @@
         "media-src": "'self' blob:",
         "img-src": "'self' data: blob:",
         "font-src": "'self' data:",
-        "style-src": "'self' 'unsafe-inline'"
+        "style-src": "'self' 'unsafe-inline'",
+        "form-action": "'none'",
+        "base-uri": "'self'"
       }
     }
   },

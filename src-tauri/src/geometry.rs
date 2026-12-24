@@ -1,4 +1,4 @@
-//! PURE window geometry for the orb window. Numbers mirror ORB_WINDOW / orbLayout in src/contracts.ts.
+//! PURE window geometry for the popover and overlay windows. Orb numbers mirror ORB_WINDOW / orbLayout in src/contracts.ts.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -26,6 +26,8 @@ const STRIP_Y: f64 = 82.0;
 const STRIP_H: f64 = 36.0;
 const NOTCH_W: f64 = 460.0;
 const NOTCH_H: f64 = 90.0;
+const MENU_BAR_MIN: f64 = 18.0;
+const MENU_BAR_MAX: f64 = 50.0;
 
 impl Corner {
     pub fn parse(s: &str) -> Option<Corner> {
@@ -94,6 +96,45 @@ pub fn hit_orb(local: (f64, f64), corner: Corner, controls_shown: bool) -> bool 
     let left = strip.x.min(cx);
     let right = (strip.x + strip.w).max(cx);
     (left..=right).contains(&x) && (strip.y..=strip.y + strip.h).contains(&y)
+}
+
+/// Where the popover goes, physical px: centred on the tray icon, under a tray at the top of the
+/// work area and above one at the bottom, `gap` inside the work area. Without a tray rectangle it
+/// takes the right edge, at the bottom when `default_bottom`.
+pub fn popover_frame(
+    tray: Option<Rect>,
+    work: Rect,
+    w: f64,
+    h: f64,
+    gap: f64,
+    default_bottom: bool,
+) -> Rect {
+    let w = w.min(work.w - 2.0 * gap);
+    let h = h.min(work.h - 2.0 * gap);
+    let (left, top) = (work.x + gap, work.y + gap);
+    let right = (work.x + work.w - gap - w).max(left);
+    let bottom = (work.y + work.h - gap - h).max(top);
+    let (x, at_bottom) = match tray {
+        Some(t) => (
+            (t.x + t.w / 2.0 - w / 2.0).clamp(left, right),
+            t.y + t.h / 2.0 > work.y + work.h / 2.0,
+        ),
+        None => (right, default_bottom),
+    };
+    let y = if at_bottom { bottom } else { top };
+    Rect { x, y, w, h }
+}
+
+/// Index of the monitor under the tray icon; `monitors` are (bounds, scale factor).
+/// macOS reports both in the points of one screen times its scale, so with mixed scales several
+/// bounds can contain the icon: `menu_bar` also asks for a menu bar height in that scale.
+pub fn monitor_under(tray: Rect, monitors: &[(Rect, f64)], menu_bar: bool) -> Option<usize> {
+    let (x, y) = (tray.x + tray.w / 2.0, tray.y + tray.h / 2.0);
+    monitors.iter().position(|(m, scale)| {
+        (m.x..m.x + m.w).contains(&x)
+            && (m.y..m.y + m.h).contains(&y)
+            && (!menu_bar || (MENU_BAR_MIN..=MENU_BAR_MAX).contains(&(tray.h / scale)))
+    })
 }
 
 pub fn notch_frame(screen: Rect) -> Rect {
@@ -263,6 +304,80 @@ mod tests {
             notch_frame(rect(-1920.0, -200.0, 1920.0, 1080.0)),
             rect(-1190.0, -200.0, 460.0, 90.0)
         );
+    }
+
+    #[test]
+    fn popover_under_a_tray_at_the_top() {
+        let work = rect(0.0, 66.0, 3024.0, 1898.0);
+        let frame = |x| {
+            let tray = Some(rect(x, 0.0, 60.0, 66.0));
+            popover_frame(tray, work, 760.0, 1200.0, 16.0, false)
+        };
+        assert_eq!(frame(2400.0), rect(2050.0, 82.0, 760.0, 1200.0));
+        assert_eq!(frame(2960.0), rect(2248.0, 82.0, 760.0, 1200.0));
+    }
+
+    #[test]
+    fn popover_above_a_tray_at_the_bottom() {
+        let work = rect(0.0, 0.0, 1920.0, 1032.0);
+        let tray = Some(rect(1700.0, 1040.0, 24.0, 24.0));
+        assert_eq!(
+            popover_frame(tray, work, 380.0, 700.0, 8.0, true),
+            rect(1522.0, 324.0, 380.0, 700.0)
+        );
+        assert_eq!(
+            popover_frame(tray, work, 380.0, 1100.0, 8.0, true),
+            rect(1522.0, 8.0, 380.0, 1016.0)
+        );
+    }
+
+    #[test]
+    fn popover_without_a_tray() {
+        let work = rect(0.0, 0.0, 1920.0, 1032.0);
+        assert_eq!(
+            popover_frame(None, work, 380.0, 700.0, 8.0, true),
+            rect(1532.0, 324.0, 380.0, 700.0)
+        );
+        assert_eq!(
+            popover_frame(None, work, 380.0, 700.0, 8.0, false),
+            rect(1532.0, 8.0, 380.0, 700.0)
+        );
+    }
+
+    #[test]
+    fn popover_stays_inside_a_monitor_to_the_left() {
+        let work = rect(-1920.0, 0.0, 1920.0, 1032.0);
+        let frame = |x| {
+            let tray = Some(rect(x, 1040.0, 24.0, 24.0));
+            popover_frame(tray, work, 380.0, 700.0, 8.0, true)
+        };
+        assert_eq!(frame(-1915.0), rect(-1912.0, 324.0, 380.0, 700.0));
+        assert_eq!(frame(-20.0), rect(-388.0, 324.0, 380.0, 700.0));
+    }
+
+    #[test]
+    fn monitor_under_the_tray() {
+        let two = [
+            (rect(0.0, 0.0, 1920.0, 1080.0), 1.0),
+            (rect(1920.0, 0.0, 1920.0, 1080.0), 1.0),
+        ];
+        let tray = rect(2000.0, 1040.0, 24.0, 24.0);
+        assert_eq!(monitor_under(tray, &two, false), Some(1));
+        let outside = rect(9000.0, 0.0, 24.0, 24.0);
+        assert_eq!(monitor_under(outside, &two, false), None);
+    }
+
+    #[test]
+    fn monitor_under_the_tray_with_mixed_scales_on_macos() {
+        // Laptop: 1512 pt at scale 2. External: scale 1, to its right at x 1512 pt.
+        let two = [
+            (rect(0.0, 0.0, 3024.0, 1964.0), 2.0),
+            (rect(1512.0, 0.0, 1920.0, 1080.0), 1.0),
+        ];
+        let on_laptop = rect(2800.0, 0.0, 60.0, 66.0);
+        assert_eq!(monitor_under(on_laptop, &two, true), Some(0));
+        let on_external = rect(2800.0, 0.0, 30.0, 24.0);
+        assert_eq!(monitor_under(on_external, &two, true), Some(1));
     }
 
     #[test]
