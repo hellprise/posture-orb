@@ -5,10 +5,12 @@ const fakes = vi.hoisted(() => ({
   videos: [] as { play: ReturnType<typeof import('vitest').vi.fn>; fire(type: string): void; currentTime: number }[],
   delegates: [] as string[],
   broken: false,
+  openError: null as Error | null,
 }));
 
 vi.mock('./camera', () => ({
   openCamera: async () => {
+    if (fakes.openError) throw fakes.openError;
     const heard: Record<string, (() => void)[]> = {};
     const video = {
       currentTime: 0,
@@ -45,7 +47,8 @@ beforeEach(() => {
   fakes.videos.length = 0;
   fakes.delegates.length = 0;
   fakes.broken = false;
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  fakes.openError = null;
+  vi.spyOn(console, 'warn').mockReset().mockImplementation(() => {});
 });
 
 describe('the video of the current camera', () => {
@@ -105,5 +108,34 @@ describe('the delegate', () => {
     fakes.broken = false;
     await source.open(WANT, wanted);
     expect(fakes.delegates).toEqual(['GPU', 'GPU']);
+  });
+});
+
+describe('an open that fails', () => {
+  const failure = (name: string, message: string) => Object.assign(new Error(message), { name });
+  const warnings = () => vi.mocked(console.warn).mock.calls.map((c) => c.join(' '));
+
+  it('is logged with the original error, once until it changes or an open succeeds', async () => {
+    const source = createVideoFrameSource();
+    const fail = () => expect(source.open(WANT, wanted)).rejects.toMatchObject({ kind: 'missing' });
+    fakes.openError = failure('NotReadableError', 'device in use');
+    await fail();
+    await fail();
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('NotReadableError: device in use');
+    fakes.openError = failure('AbortError', 'gave up');
+    await fail();
+    expect(warnings()).toHaveLength(2);
+    fakes.openError = null;
+    await source.open(WANT, wanted);
+    fakes.openError = failure('AbortError', 'gave up');
+    await fail();
+    expect(warnings()).toHaveLength(3);
+  });
+
+  it('says nothing when the camera only stopped being wanted', async () => {
+    const source = createVideoFrameSource();
+    await expect(source.open(WANT, () => false)).rejects.toThrow('camera no longer wanted');
+    expect(warnings()).toEqual([]);
   });
 });
