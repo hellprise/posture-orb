@@ -28,6 +28,10 @@ export interface PopoverState {
   launchAtLogin: boolean;
   calibration: CalibrationUi;
   stretch: StretchUi | null;
+  /** There is a camera and a baseline to measure the stretch against. */
+  canStretch: boolean;
+  /** Non-null while diagnostics is on. */
+  readout: string | null;
 }
 
 export interface PopoverActions {

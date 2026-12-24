@@ -19,6 +19,8 @@ export interface Settings {
   cameraLabel: string | null;
   blurMild: string;
   blurSevere: string;
+  /** Metrics are logged and read out in the popover. */
+  diagnostics: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraLabel: null,
   blurMild: '#F59E0B',
   blurSevere: '#EF4444',
+  diagnostics: false,
 };
 
 const STYLES: readonly NotificationStyle[] = ['orb', 'blur', 'notch', 'toast'];
@@ -74,6 +77,7 @@ export function parseSettings(raw: unknown): Settings {
     cameraLabel: cameraId !== null && typeof r.cameraLabel === 'string' && r.cameraLabel !== '' ? r.cameraLabel : null,
     blurMild: colour(r.blurMild, d.blurMild),
     blurSevere: colour(r.blurSevere, d.blurSevere),
+    diagnostics: flag(r.diagnostics, d.diagnostics),
   };
 }
 
@@ -115,7 +119,12 @@ export interface Snapshot {
   uprightTodaySec: number;
 }
 
-export type Command = { type: 'togglePause' } | { type: 'openCalibrate' };
+export type Command = { type: 'togglePause' | 'openCalibrate' | 'toggleDiagnostics' | 'quit' };
+
+export type TrayStatus = Level | 'idle';
+
+/** A level means something only while monitoring. */
+export const trayStatus = (mode: Mode, level: Level): TrayStatus => (mode === 'monitoring' ? level : 'idle');
 
 export const EVENTS = {
   snapshot: 'app://snapshot',
@@ -125,7 +134,6 @@ export const EVENTS = {
   orbHover: 'orb://hover',
   micInUse: 'native://mic-in-use',
   displayChanged: 'display://changed',
-  trayClick: 'tray://click',
   popoverVisibility: 'popover://visibility',
 } as const;
 

@@ -132,9 +132,9 @@ describe('Popover', () => {
     expect(popover(mockState({ snapshot }))).toContain(cls);
   });
 
-  it.each(['needs-calibration', 'no-camera', 'monitoring', 'paused'] as const)('offers the stretch only when it can run (%s)', (mode) => {
-    const html = render(mockState({ snapshot: { mode } }));
+  it.each([true, false])('offers the stretch only when it can run (%s)', (canStretch) => {
+    const html = render(mockState({ canStretch }));
     const button = html.match(/<button[^>]*>45s Guided Neck Stretch/)?.[0];
-    expect(button?.includes('disabled=""')).toBe(mode === 'needs-calibration' || mode === 'no-camera');
+    expect(button?.includes('disabled=""')).toBe(!canStretch);
   });
 });

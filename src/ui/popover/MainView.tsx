@@ -170,7 +170,7 @@ export function MainView({ state, actions, expanded, onExpandedChange }: MainVie
       <Button
         size="lg"
         className="disabled:cursor-default disabled:opacity-50 disabled:hover:bg-button"
-        disabled={snapshot.mode === 'needs-calibration' || snapshot.mode === 'no-camera'}
+        disabled={!state.canStretch}
         onClick={() => actions.openView('stretch')}
       >
         45s Guided Neck Stretch
